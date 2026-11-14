@@ -1,0 +1,633 @@
+﻿@page "/binarytree"
+
+<PageTitle>二叉树 · BlazorTools</PageTitle>
+
+<h3>二叉树</h3>
+
+<p class="page-note">
+    二叉搜索树（BST）可视化学习器：左子树 <b>小于</b> 根节点、右子树 <b>大于</b> 根节点，
+    因此<b>中序遍历永远得到升序序列</b>。插入与删除会把这次操作的「比较路径」标亮，
+    帮助理解节点是如何顺着比较一路定位的；删除<b>有两个孩子</b>的节点时，用右子树最小值
+    （中序后继）顶替原节点。值不允许重复。树横向按中序位置排布、纵向按深度分层，全部在本地计算。
+</p>
+
+<div class="panel form-panel">
+    <div class="panel-head">
+        <span class="panel-title">操作</span>
+        <span class="panel-sub">整数节点 · 上限 @MaxNodes 个</span>
+    </div>
+
+    <div class="form-grid">
+        <div class="field">
+            <label for="bt-val">节点值</label>
+            <input id="bt-val" class="form-control" type="number" step="1"
+                   placeholder="例如 42"
+                   @bind="inputVal" @bind:event="oninput"
+                   @onkeydown='e => { if (e.Key == "Enter") Insert(); }' />
+        </div>
+    </div>
+
+    <div class="btn-row">
+        <button type="button" class="btn btn-primary" @onclick="Insert">插入节点</button>
+        <button type="button" class="btn" @onclick="Remove">删除节点</button>
+        <button type="button" class="btn" @onclick="BuildRandom">随机建树</button>
+        <button type="button" class="btn" @onclick="ClearAll">清空</button>
+    </div>
+
+    @if (message is not null)
+    {
+        <div class="alert-box @(msgIsError ? null : "is-info")">
+            <span class="alert-box-ico" aria-hidden="true">!</span>
+            <span>@message</span>
+        </div>
+    }
+
+    <div class="stat-strip">
+        <span class="stat-chip">节点数 <b>@Count</b></span>
+        <span class="stat-chip">高度 <b>@Height</b></span>
+        <span class="stat-chip">最小 <b>@(MinValue?.ToString() ?? "—")</b></span>
+        <span class="stat-chip">最大 <b>@(MaxValue?.ToString() ?? "—")</b></span>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel-head">
+        <span class="panel-title">树形图</span>
+        <span class="panel-sub">横向：中序次序 · 纵向：深度分层</span>
+    </div>
+
+    @if (Count == 0)
+    {
+        <div class="tree-empty">EMPTY TREE — 插入一个节点开始</div>
+    }
+    else
+    {
+        <div class="tree-stage">
+            <svg class="tree-svg" width="@SvgWidth" height="@SvgHeight"
+                 viewBox="0 0 @SvgWidth @SvgHeight" role="img" aria-label="二叉树结构图">
+                @foreach (var e in TreeEdges)
+                {
+                    <line class="tree-edge @(e.OnPath ? "is-path" : null)"
+                          x1="@e.X1" y1="@e.Y1" x2="@e.X2" y2="@e.Y2" />
+                }
+                @foreach (var n in TreeNodes)
+                {
+                    <g class="tree-node @(n.OnPath ? "is-path" : null) @(n.IsTarget ? "is-target" : null)"
+                       @key="n.Value">
+                        <circle cx="@n.X" cy="@n.Y" r="@NodeRadius" />
+                        <text x="@n.X" y="@n.Y">@n.Value</text>
+                    </g>
+                }
+            </svg>
+        </div>
+
+        <div class="tree-legend">
+            <span><i class="lg-node"></i>普通节点</span>
+            <span><i class="lg-path"></i>最近一次比较路径</span>
+            <span><i class="lg-target"></i>本次插入 / 删除目标</span>
+        </div>
+    }
+</div>
+
+<div class="panel">
+    <div class="panel-head">
+        <span class="panel-title">遍历演示</span>
+        <span class="panel-sub">BST 中序遍历 = 升序序列</span>
+    </div>
+
+    <div class="chip-row">
+        <span class="chip-row-label">遍历方式</span>
+        @foreach (var t in Orders)
+        {
+            <button type="button" class="chip-btn @(traversal == t.Key ? "is-on" : null)"
+                    title="@t.Desc"
+                    @onclick="() => SetTraversal(t.Key)">@t.Name</button>
+        }
+    </div>
+
+    <div class="out-box @(traversalSeq.Count == 0 ? "is-empty" : null)">
+        @(traversalSeq.Count == 0 ? "树为空，先插入几个节点再遍历。" : string.Join("  →  ", traversalSeq))
+    </div>
+</div>
+
+@code {
+    private const int MaxNodes = 63;
+    private const int NodeRadius = 20;
+    private const int ColGap = 66;
+    private const int RowGap = 80;
+    private const int PadX = 30;
+    private const int PadY = 28;
+
+    private static readonly TraversalOption[] Orders =
+    {
+        new("pre", "前序 DLR", "根 → 左 → 右"),
+        new("in", "中序 LDR", "左 → 根 → 右（BST 得升序）"),
+        new("post", "后序 LRD", "左 → 右 → 根"),
+        new("level", "层序 BFS", "逐层从左到右"),
+    };
+
+    private sealed record TraversalOption(string Key, string Name, string Desc);
+
+    /// <summary>二叉搜索树节点。</summary>
+    private sealed class BstNode
+    {
+        public BstNode(int value) => Value = value;
+
+        public int Value { get; set; }
+        public BstNode? Left { get; set; }
+        public BstNode? Right { get; set; }
+    }
+
+    /// <summary>树形图布局：一个节点（坐标 + 高亮态）。</summary>
+    private sealed record LNode(int Value, int X, int Y, bool OnPath, bool IsTarget);
+
+    /// <summary>树形图布局：一条父子连线。</summary>
+    private sealed record LEdge(int X1, int Y1, int X2, int Y2, bool OnPath);
+
+    private BstNode? root;
+    private string inputVal = "";
+    private string? message;
+    private bool msgIsError;
+    private List<int> lastPath = new();
+    private string traversal = "in";
+    private List<int> traversalSeq = new();
+
+    protected override void OnInitialized()
+    {
+        // 初始演示树：50/30/70/20/40/60/80，满二叉形态便于理解
+        foreach (var v in new[] { 50, 30, 70, 20, 40, 60, 80 })
+        {
+            InsertSilent(v);
+        }
+
+        traversalSeq = RunTraversal(traversal);
+    }
+
+    // ---- 统计 ----
+
+    private int Count => CountNodes(root);
+
+    private int Height => HeightOf(root);
+
+    private int? MinValue
+    {
+        get
+        {
+            var c = root;
+            while (c is not null && c.Left is not null) c = c.Left;
+            return c?.Value;
+        }
+    }
+
+    private int? MaxValue
+    {
+        get
+        {
+            var c = root;
+            while (c is not null && c.Right is not null) c = c.Right;
+            return c?.Value;
+        }
+    }
+
+    private static int CountNodes(BstNode? n) =>
+        n is null ? 0 : 1 + CountNodes(n.Left) + CountNodes(n.Right);
+
+    private static int HeightOf(BstNode? n) =>
+        n is null ? 0 : 1 + Math.Max(HeightOf(n.Left), HeightOf(n.Right));
+
+    // ---- 树形图布局（横向 = 中序列号，纵向 = 深度）----
+
+    private int SvgWidth => Count == 0 ? 100 : PadX * 2 + (Count - 1) * ColGap;
+
+    private int SvgHeight => Height == 0 ? 100 : PadY * 2 + (Height - 1) * RowGap;
+
+    private List<LNode> TreeNodes
+    {
+        get
+        {
+            var nodes = new List<LNode>();
+            var path = new HashSet<int>(lastPath);
+            int target = lastPath.Count > 0 ? lastPath[^1] : int.MinValue;
+            int col = 0;
+
+            void Walk(BstNode? n, int depth)
+            {
+                if (n is null)
+                {
+                    return;
+                }
+
+                Walk(n.Left, depth + 1);
+
+                bool onPath = path.Contains(n.Value);
+                nodes.Add(new LNode(n.Value,
+                    PadX + col * ColGap, PadY + depth * RowGap, onPath, onPath && n.Value == target));
+                col++;
+
+                Walk(n.Right, depth + 1);
+            }
+
+            Walk(root, 0);
+            return nodes;
+        }
+    }
+
+    private List<LEdge> TreeEdges
+    {
+        get
+        {
+            var edges = new List<LEdge>();
+            if (root is null)
+            {
+                return edges;
+            }
+
+            // 第一遍：中序给每个节点定位
+            var pos = new Dictionary<BstNode, (int X, int Y)>();
+            int col = 0;
+
+            void Place(BstNode? n, int depth)
+            {
+                if (n is null)
+                {
+                    return;
+                }
+
+                Place(n.Left, depth + 1);
+                pos[n] = (PadX + col * ColGap, PadY + depth * RowGap);
+                col++;
+                Place(n.Right, depth + 1);
+            }
+
+            Place(root, 0);
+
+            // 第二遍：自上而下连父 → 子线
+            var path = new HashSet<int>(lastPath);
+
+            void Link(BstNode? n)
+            {
+                if (n is null)
+                {
+                    return;
+                }
+
+                foreach (var c in new[] { n.Left, n.Right })
+                {
+                    if (c is not null && pos.TryGetValue(c, out var child))
+                    {
+                        var me = pos[n];
+                        edges.Add(new LEdge(me.X, me.Y, child.X, child.Y,
+                            path.Contains(n.Value) && path.Contains(c.Value)));
+                    }
+                }
+
+                Link(n.Left);
+                Link(n.Right);
+            }
+
+            Link(root);
+            return edges;
+        }
+    }
+
+    // ---- 操作 ----
+
+    private void Insert()
+    {
+        ResetMessage();
+        if (!TryReadValue(out int v))
+        {
+            return;
+        }
+
+        if (Count >= MaxNodes)
+        {
+            Fail($"节点数已达上限 {MaxNodes}，先删除一些再试。");
+            return;
+        }
+
+        // 沿 BST 规则下行，记录比较路径
+        var path = new List<int>();
+        BstNode? parent = null;
+        bool goLeft = false;
+        var cur = root;
+
+        while (cur is not null)
+        {
+            path.Add(cur.Value);
+
+            if (v == cur.Value)
+            {
+                lastPath = path;
+                Fail($"值 {v} 已存在，BST 不允许重复节点（比较路径：{Fmt(path)}）。");
+                return;
+            }
+
+            parent = cur;
+            goLeft = v < cur.Value;
+            cur = goLeft ? cur.Left : cur.Right;
+        }
+
+        var node = new BstNode(v);
+        if (parent is null)
+        {
+            root = node;
+        }
+        else if (goLeft)
+        {
+            parent.Left = node;
+        }
+        else
+        {
+            parent.Right = node;
+        }
+
+        path.Add(v);
+        lastPath = path;
+        Succeed($"已插入 {v}，比较路径：{Fmt(path)}。");
+        traversalSeq = RunTraversal(traversal);
+    }
+
+    private void Remove()
+    {
+        ResetMessage();
+        if (!TryReadValue(out int v))
+        {
+            return;
+        }
+
+        var path = new List<int>();
+        bool found = false;
+        bool twoChildren = false;
+        root = DeleteRec(root, v, path, ref found, ref twoChildren);
+        lastPath = path;
+
+        if (!found)
+        {
+            Fail($"值 {v} 不在树中（比较路径：{Fmt(path)}）。");
+            return;
+        }
+
+        Succeed($"已删除 {v}，比较路径：{Fmt(path)}。" +
+                (twoChildren ? "目标节点有两个孩子，已用右子树最小值（中序后继）顶替。" : ""));
+        traversalSeq = RunTraversal(traversal);
+    }
+
+    /// <summary>标准 BST 删除：命中后按 0 / 1 / 2 个孩子三种情况处理。</summary>
+    private BstNode? DeleteRec(BstNode? n, int v, List<int> path, ref bool found, ref bool twoChildren)
+    {
+        if (n is null)
+        {
+            return null;
+        }
+
+        path.Add(n.Value);
+
+        if (v < n.Value)
+        {
+            n.Left = DeleteRec(n.Left, v, path, ref found, ref twoChildren);
+            return n;
+        }
+
+        if (v > n.Value)
+        {
+            n.Right = DeleteRec(n.Right, v, path, ref found, ref twoChildren);
+            return n;
+        }
+
+        found = true;
+
+        if (n.Left is null)
+        {
+            return n.Right;
+        }
+
+        if (n.Right is null)
+        {
+            return n.Left;
+        }
+
+        // 两个孩子：用右子树最小值（中序后继）顶替，再去右子树删掉那个最小值
+        twoChildren = true;
+        var s = n.Right;
+        while (s.Left is not null) s = s.Left;
+        n.Value = s.Value;
+        n.Right = DeleteRec(n.Right, s.Value, path, ref found, ref twoChildren);
+        return n;
+    }
+
+    private void BuildRandom()
+    {
+        ResetMessage();
+        root = null;
+        lastPath.Clear();
+
+        int want = Random.Shared.Next(7, 12); // 7~11 个节点
+        int guard = 0;
+        while (Count < want && guard++ < 500)
+        {
+            int v = Random.Shared.Next(-99, 100);
+            if (!Contains(root, v))
+            {
+                InsertSilent(v);
+            }
+        }
+
+        Succeed($"随机生成 {Count} 个节点（值范围 -99~99）。");
+        traversalSeq = RunTraversal(traversal);
+    }
+
+    private void ClearAll()
+    {
+        root = null;
+        lastPath.Clear();
+        traversalSeq.Clear();
+        Succeed("已清空。");
+    }
+
+    // ---- 遍历 ----
+
+    private void SetTraversal(string key)
+    {
+        traversal = key;
+        traversalSeq = RunTraversal(key);
+    }
+
+    private List<int> RunTraversal(string key) => key switch
+    {
+        "pre" => PreOrder(root),
+        "post" => PostOrder(root),
+        "level" => LevelOrder(root),
+        _ => InOrder(root),
+    };
+
+    private static List<int> PreOrder(BstNode? n)
+    {
+        var r = new List<int>();
+        Pre(n, r);
+        return r;
+    }
+
+    private static void Pre(BstNode? n, List<int> r)
+    {
+        if (n is null)
+        {
+            return;
+        }
+
+        r.Add(n.Value);
+        Pre(n.Left, r);
+        Pre(n.Right, r);
+    }
+
+    private static List<int> InOrder(BstNode? n)
+    {
+        var r = new List<int>();
+        In(n, r);
+        return r;
+    }
+
+    private static void In(BstNode? n, List<int> r)
+    {
+        if (n is null)
+        {
+            return;
+        }
+
+        In(n.Left, r);
+        r.Add(n.Value);
+        In(n.Right, r);
+    }
+
+    private static List<int> PostOrder(BstNode? n)
+    {
+        var r = new List<int>();
+        Post(n, r);
+        return r;
+    }
+
+    private static void Post(BstNode? n, List<int> r)
+    {
+        if (n is null)
+        {
+            return;
+        }
+
+        Post(n.Left, r);
+        Post(n.Right, r);
+        r.Add(n.Value);
+    }
+
+    private static List<int> LevelOrder(BstNode? n)
+    {
+        var r = new List<int>();
+        if (n is null)
+        {
+            return r;
+        }
+
+        var queue = new Queue<BstNode>();
+        queue.Enqueue(n);
+        while (queue.Count > 0)
+        {
+            var cur = queue.Dequeue();
+            r.Add(cur.Value);
+            if (cur.Left is not null) queue.Enqueue(cur.Left);
+            if (cur.Right is not null) queue.Enqueue(cur.Right);
+        }
+
+        return r;
+    }
+
+    // ---- 辅助 ----
+
+    private bool TryReadValue(out int v)
+    {
+        v = 0;
+        var s = inputVal?.Trim();
+
+        if (string.IsNullOrEmpty(s))
+        {
+            Fail("请先输入节点值。");
+            return false;
+        }
+
+        if (!int.TryParse(s, out v) || v < -9999 || v > 9999)
+        {
+            Fail("请输入 -9999 ~ 9999 之间的整数。");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool Contains(BstNode? n, int v)
+    {
+        while (n is not null)
+        {
+            if (v == n.Value)
+            {
+                return true;
+            }
+
+            n = v < n.Value ? n.Left : n.Right;
+        }
+
+        return false;
+    }
+
+    /// <summary>随机建树用的静默插入（不记路径、不提示）。</summary>
+    private void InsertSilent(int v)
+    {
+        if (root is null)
+        {
+            root = new BstNode(v);
+            return;
+        }
+
+        var cur = root;
+        while (true)
+        {
+            if (v < cur.Value)
+            {
+                if (cur.Left is null)
+                {
+                    cur.Left = new BstNode(v);
+                    return;
+                }
+
+                cur = cur.Left;
+            }
+            else if (v > cur.Value)
+            {
+                if (cur.Right is null)
+                {
+                    cur.Right = new BstNode(v);
+                    return;
+                }
+
+                cur = cur.Right;
+            }
+            else
+            {
+                return; // 已存在则跳过
+            }
+        }
+    }
+
+    private static string Fmt(List<int> path) => string.Join(" → ", path);
+
+    private void Fail(string m)
+    {
+        message = m;
+        msgIsError = true;
+    }
+
+    private void Succeed(string m)
+    {
+        message = m;
+        msgIsError = false;
+    }
+
+    private void ResetMessage() => message = null;
+}
