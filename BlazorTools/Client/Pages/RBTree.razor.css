@@ -1,0 +1,45 @@
+﻿/* ==========================================================================
+   红黑树 · 页面专属样式（CSS 隔离，作用域仅限本组件）
+   —— 树形图 / 回放控制条等通用样式在 wwwroot/css/theme.css「8.7 通用控件 III」段。
+   —— 高亮策略：节点圆圈始终显示红黑本色（覆盖 theme 8.7 中路径/目标对圆圈的
+      fill/stroke 改动，并关掉目标节点的绿色光晕），高亮只改变节点数字颜色：
+      青（比较路径）< 绿（本次目标）< 橙（本步变色/旋转涉及）。
+      本文件规则经 CSS 隔离（作用域属性）特异性高于 theme.css，可稳定覆盖。
+   ========================================================================== */
+
+/* ---- 节点圆圈：恒为本色 ---- */
+.tree-node.is-red circle {
+    fill: rgba(255, 77, 109, .15);
+    stroke: var(--err);
+    filter: none; /* 关掉 theme 给 is-target 的绿色 drop-shadow */
+}
+
+.tree-node.is-black circle {
+    fill: rgba(11, 17, 31, .92);
+    stroke: rgba(158, 178, 205, .85);
+    filter: none;
+}
+
+/* ---- 高亮只改数字颜色（优先级：橙 > 绿 > 青 > 默认） ---- */
+
+/* 本步变色 / 旋转涉及节点：橙色 */
+.tree-node.is-pivot text {
+    fill: var(--warn);
+    text-shadow: 0 0 8px rgba(255, 176, 32, .55);
+}
+
+/* 本次插入 / 删除目标：绿色 */
+.tree-node.is-target:not(.is-pivot) text { fill: var(--ok); }
+
+/* 比较路径：青色 */
+.tree-node.is-path:not(.is-target):not(.is-pivot) text { fill: var(--accent); }
+
+/* 默认数字：红节点淡粉、黑节点走 theme 默认 */
+.tree-node.is-red:not(.is-path):not(.is-target):not(.is-pivot) text { fill: #ffc4cf; }
+
+/* ---- 图例色点（红黑树独有两色 + 沿用的橙色轴心） ---- */
+.lg-red { background: rgba(255, 77, 109, .15); border: 1.5px solid var(--err); }
+
+.lg-black { background: rgba(11, 17, 31, .9); border: 1.5px solid rgba(158, 178, 205, .85); }
+
+.lg-pivot { background: rgba(255, 176, 32, .16); border: 1.5px solid var(--warn); }
