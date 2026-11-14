@@ -555,7 +555,9 @@
                     "rotate", root?.Clone(), pathVals, insertVal, new List<int> { pp.Value, gg.Value, newSub.Value }));
             }
 
-            z = pp; // 父已转黑，下一轮循环必然退出
+            // 注意：此处 z 不上移（CLRS 同款）——旋转后 z 的父就是 pp（已黑），
+            // 循环条件自然不成立而退出；若误写 z = pp 会让循环把「黑 z + 红新祖」
+            // 误判为双红，产生多余旋转。
         }
 
         if (root.IsRed)
