@@ -1,0 +1,915 @@
+﻿@page "/avltree"
+
+<PageTitle>AVL树 · BlazorTools</PageTitle>
+
+<h3>AVL 树</h3>
+
+<p class="page-note">
+    AVL 树是带平衡约束的二叉搜索树：任意节点左右子树<b>高度差（平衡因子 BF = 左高 − 右高）绝对值 ≤ 1</b>。
+    插入 / 删除后沿路径自底向上回溯更新高度，一旦失衡就用<b>旋转</b>修复，共四种情形：
+    LL 右旋、RR 左旋、LR 左旋+右旋、RL 右旋+左旋。
+    每次操作会生成完整的过程快照，用<b>上一步 / 下一步</b>逐步回放
+    「挂入 → 发现失衡 → 旋转 → 完成」的每一步；黄点为旋转涉及的轴心节点。
+</p>
+
+<div class="panel form-panel">
+    <div class="panel-head">
+        <span class="panel-title">操作</span>
+        <span class="panel-sub">整数节点 · 上限 @MaxNodes 个</span>
+    </div>
+
+    <div class="form-grid">
+        <div class="field">
+            <label for="avl-val">节点值</label>
+            <input id="avl-val" class="form-control" type="number" step="1"
+                   placeholder="例如 42"
+                   @bind="inputVal" @bind:event="oninput"
+                   @onkeydown='e => { if (e.Key == "Enter") Insert(); }' />
+        </div>
+    </div>
+
+    <div class="btn-row">
+        <button type="button" class="btn btn-primary" @onclick="Insert">插入节点</button>
+        <button type="button" class="btn" @onclick="Remove">删除节点</button>
+        <button type="button" class="btn" @onclick="BuildRandom">随机建树</button>
+        <button type="button" class="btn" @onclick="ClearAll">清空</button>
+    </div>
+
+    @if (message is not null)
+    {
+        <div class="alert-box @(msgIsError ? null : "is-info")">
+            <span class="alert-box-ico" aria-hidden="true">!</span>
+            <span>@message</span>
+        </div>
+    }
+
+    <div class="stat-strip">
+        <span class="stat-chip">节点数 <b>@Count</b></span>
+        <span class="stat-chip">高度 <b>@Height</b></span>
+        <span class="stat-chip">最小 <b>@(MinValue?.ToString() ?? "—")</b></span>
+        <span class="stat-chip">最大 <b>@(MaxValue?.ToString() ?? "—")</b></span>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel-head">
+        <span class="panel-title">树形图</span>
+        <span class="panel-sub">@(pendingSteps is not null ? "回放快照 · 上一步 / 下一步 逐步观察" : "横向：中序次序 · 纵向：深度分层")</span>
+    </div>
+
+    @if (pendingSteps is not null)
+    {
+        <div class="replay-bar">
+            <button type="button" class="btn" @onclick="StepBack" disabled="@(stepIndex == 0)">◀ 上一步</button>
+            <span class="replay-pos">步骤 @(stepIndex + 1) / @pendingSteps.Count</span>
+            <button type="button" class="btn" @onclick="StepFwd" title="最后一步时点击 = 结束回放">下一步 ▶</button>
+            <button type="button" class="btn" @onclick="FinalizeSteps">跳到结尾</button>
+        </div>
+
+        @if (CurrentStep is { } st)
+        {
+            <div class="alert-box @(st.Kind == "warn" ? "is-warn" : "is-info")">
+                <span class="alert-box-ico" aria-hidden="true">!</span>
+                <span>@st.Text</span>
+            </div>
+        }
+    }
+
+    @if (Count == 0)
+    {
+        <div class="tree-empty">EMPTY TREE — 插入一个节点开始</div>
+    }
+    else
+    {
+        <div class="tree-stage">
+            <svg class="tree-svg" width="@SvgWidth" height="@SvgHeight"
+                 viewBox="0 0 @SvgWidth @SvgHeight" role="img" aria-label="AVL 树结构图">
+                @foreach (var e in TreeEdges)
+                {
+                    <line class="tree-edge @(e.OnPath ? "is-path" : null)"
+                          x1="@e.X1" y1="@e.Y1" x2="@e.X2" y2="@e.Y2" />
+                }
+                @foreach (var n in TreeNodes)
+                {
+                    <g class="tree-node @(n.OnPath ? "is-path" : null) @(n.IsTarget ? "is-target" : null) @(n.IsPivot ? "is-pivot" : null)"
+                       @key="n.Value">
+                        <circle cx="@n.X" cy="@n.Y" r="@NodeRadius" />
+                        <text x="@n.X" y="@n.Y">@n.Value</text>
+                    </g>
+                }
+            </svg>
+        </div>
+
+        <div class="tree-legend">
+            <span><i class="lg-node"></i>普通节点</span>
+            <span><i class="lg-path"></i>比较路径</span>
+            <span><i class="lg-target"></i>本次插入 / 删除目标</span>
+            <span><i class="lg-pivot"></i>旋转涉及节点</span>
+        </div>
+    }
+</div>
+
+<div class="panel">
+    <div class="panel-head">
+        <span class="panel-title">遍历演示</span>
+        <span class="panel-sub">AVL 树仍是 BST，中序遍历 = 升序序列</span>
+    </div>
+
+    <div class="chip-row">
+        <span class="chip-row-label">遍历方式</span>
+        @foreach (var t in Orders)
+        {
+            <button type="button" class="chip-btn @(traversal == t.Key ? "is-on" : null)"
+                    title="@t.Desc"
+                    @onclick="() => SetTraversal(t.Key)">@t.Name</button>
+        }
+    </div>
+
+    <div class="out-box @(TraversalSeq.Count == 0 ? "is-empty" : null)">
+        @(TraversalSeq.Count == 0 ? "树为空，先插入几个节点再遍历。" : string.Join("  →  ", TraversalSeq))
+    </div>
+</div>
+
+@code {
+    private const int MaxNodes = 63;
+    private const int NodeRadius = 20;
+    private const int ColGap = 66;
+    private const int RowGap = 80;
+    private const int PadX = 30;
+    private const int PadY = 28;
+
+    private static readonly TraversalOption[] Orders =
+    {
+        new("pre", "前序 DLR", "根 → 左 → 右"),
+        new("in", "中序 LDR", "左 → 根 → 右（BST 得升序）"),
+        new("post", "后序 LRD", "左 → 右 → 根"),
+        new("level", "层序 BFS", "逐层从左到右"),
+    };
+
+    private sealed record TraversalOption(string Key, string Name, string Desc);
+
+    /// <summary>AVL 节点：比 BST 多维护一个高度字段。</summary>
+    private sealed class AvlNode
+    {
+        public AvlNode(int value) => Value = value;
+
+        public int Value;
+        public int Height = 1;
+        public AvlNode? Left;
+        public AvlNode? Right;
+
+        /// <summary>整棵子树深拷贝，用于过程回放快照。</summary>
+        public AvlNode Clone() => new(Value) { Height = Height, Left = Left?.Clone(), Right = Right?.Clone() };
+    }
+
+    /// <summary>回放快照：一步 = 一段说明文字 + 当时的整棵树 + 高亮信息。</summary>
+    /// <param name="Kind">info 挂入 / warn 发现失衡 / rotate 旋转完成 / done 结束。</param>
+    /// <param name="Target">插入值（删除后节点不在树中，为 null）。</param>
+    /// <param name="Pivots">本步旋转涉及的节点值（琥珀色高亮）。</param>
+    private sealed record AvlStep(string Text, string Kind, AvlNode? Root, List<int> Path, int? Target, List<int> Pivots);
+
+    /// <summary>树形图布局：一个节点（坐标 + 高亮态）。</summary>
+    private sealed record LNode(int Value, int X, int Y, bool OnPath, bool IsTarget, bool IsPivot);
+
+    /// <summary>树形图布局：一条父子连线。</summary>
+    private sealed record LEdge(int X1, int Y1, int X2, int Y2, bool OnPath);
+
+    private AvlNode? root;
+    private List<AvlStep>? pendingSteps;
+    private int stepIndex;
+    private string inputVal = "";
+    private string? message;
+    private bool msgIsError;
+    private List<int> lastPath = new();
+    private int? lastTarget;
+    private string traversal = "in";
+
+    protected override void OnInitialized()
+    {
+        // 初始演示树，并预置一次会触发 LL 旋转的插入（10），
+        // 打开页面即可用「上一步 / 下一步」体验旋转回放。
+        foreach (var v in new[] { 50, 30, 70, 20, 40, 60, 80 })
+        {
+            InsertRaw(v);
+        }
+
+        pendingSteps = BuildInsertSteps(10);
+        stepIndex = 0;
+    }
+
+    // ---- 展示状态：回放中显示快照，否则显示真实树 ----
+
+    private AvlNode? DisplayRoot => pendingSteps is not null ? pendingSteps[stepIndex].Root : root;
+
+    private AvlStep? CurrentStep => pendingSteps is not null ? pendingSteps[stepIndex] : null;
+
+    private int Count => NodeCountOf(DisplayRoot);
+
+    /// <summary>
+    /// 展示用高度：结构递归实测。
+    /// 不能用节点 Height 字段——回放第 0 步快照尚未回溯，字段值滞后，
+    /// 会导致 SvgHeight 偏矮、深处的节点（如刚挂入的叶子）被裁掉。
+    /// </summary>
+    private int Height => HeightOf(DisplayRoot);
+
+    private int? MinValue
+    {
+        get
+        {
+            var c = DisplayRoot;
+            while (c is not null && c.Left is not null) c = c.Left;
+            return c?.Value;
+        }
+    }
+
+    private int? MaxValue
+    {
+        get
+        {
+            var c = DisplayRoot;
+            while (c is not null && c.Right is not null) c = c.Right;
+            return c?.Value;
+        }
+    }
+
+    private List<int> TraversalSeq => RunTraversal(traversal);
+
+    // ---- 回放控制 ----
+
+    private void StepBack()
+    {
+        if (pendingSteps is not null && stepIndex > 0)
+        {
+            stepIndex--;
+        }
+    }
+
+    private void StepFwd()
+    {
+        if (pendingSteps is null)
+        {
+            return;
+        }
+
+        if (stepIndex < pendingSteps.Count - 1)
+        {
+            stepIndex++;
+        }
+        else
+        {
+            FinalizeSteps(); // 最后一步再点「下一步」= 结束回放
+        }
+    }
+
+    /// <summary>结束回放：采用最终树，保留最后一步的路径/目标作为静态高亮。</summary>
+    private void FinalizeSteps()
+    {
+        if (pendingSteps is null)
+        {
+            return;
+        }
+
+        var last = pendingSteps[^1];
+        lastPath = new List<int>(last.Path);
+        lastTarget = last.Target;
+        pendingSteps = null;
+        stepIndex = 0;
+    }
+
+    // ---- 操作入口 ----
+
+    private void Insert()
+    {
+        FinalizeSteps();
+        ResetMessage();
+
+        if (!TryReadValue(out int v))
+        {
+            return;
+        }
+
+        if (Contains(root, v))
+        {
+            Fail($"值 {v} 已存在，BST 不允许重复节点。");
+            return;
+        }
+
+        if (NodeCountOf(root) >= MaxNodes)
+        {
+            Fail($"节点数已达上限 {MaxNodes}，先删除一些再试。");
+            return;
+        }
+
+        pendingSteps = BuildInsertSteps(v);
+        stepIndex = 0;
+    }
+
+    private void Remove()
+    {
+        FinalizeSteps();
+        ResetMessage();
+
+        if (!TryReadValue(out int v))
+        {
+            return;
+        }
+
+        if (root is null)
+        {
+            Fail("树为空，先插入节点。");
+            return;
+        }
+
+        // BST 搜索：chain = 根..父节点（目标不入链）
+        var chain = new List<AvlNode>();
+        var cur = root;
+        while (cur.Value != v)
+        {
+            chain.Add(cur);
+            cur = v < cur.Value ? cur.Left : cur.Right;
+            if (cur is null)
+            {
+                Fail($"值 {v} 不在树中。");
+                return;
+            }
+        }
+
+        var target = cur;
+        var pathVals = chain.Select(x => x.Value).ToList();
+        pathVals.Add(v);
+
+        var steps = new List<AvlStep>();
+        var retrace = new List<AvlNode>(); // 自底向上回溯的节点链（root → … → 删除影响点）
+        string firstMsg;
+
+        if (target.Left is null || target.Right is null)
+        {
+            // 0 / 1 个孩子：直接摘除，由唯一孩子（或空）顶位
+            var child = target.Left ?? target.Right;
+            if (chain.Count == 0)
+            {
+                root = child;
+            }
+            else if (v < chain[^1].Value)
+            {
+                chain[^1].Left = child;
+            }
+            else
+            {
+                chain[^1].Right = child;
+            }
+
+            retrace.AddRange(chain);
+            firstMsg = $"删除 {v}：目标节点有 {(target.Left is null && target.Right is null ? "0" : "1")} 个孩子，摘除后由孩子顶位，开始回溯检查平衡。";
+        }
+        else
+        {
+            // 两个孩子：用中序后继（右子树最小）顶替，再摘除后继原位置
+            var succPath = new List<AvlNode>();
+            var s = target.Right!;
+            while (s.Left is not null)
+            {
+                succPath.Add(s);
+                s = s.Left;
+            }
+
+            int succVal = s.Value;
+            target.Value = succVal;
+            if (succPath.Count > 0)
+            {
+                succPath[^1].Left = s.Right;
+            }
+            else
+            {
+                target.Right = s.Right;
+            }
+
+            retrace.AddRange(chain);
+            retrace.Add(target);
+            retrace.AddRange(succPath);
+            firstMsg = $"删除 {v}：目标节点有两个孩子，用中序后继 {succVal} 顶替，再从右子树摘除原后继节点，开始回溯检查平衡。";
+        }
+
+        steps.Add(new AvlStep(firstMsg, "info", root?.Clone(), pathVals, null, new List<int>()));
+
+        bool rotated = Retrace(retrace, steps, pathVals, null);
+        steps.Add(new(rotated ? "回溯中的旋转已全部完成，删除结束。" : "回溯全程无失衡，删除结束。", "done", root?.Clone(), pathVals, null, new List<int>()));
+
+        pendingSteps = steps;
+        stepIndex = 0;
+    }
+
+    private void BuildRandom()
+    {
+        FinalizeSteps();
+        ResetMessage();
+
+        root = null;
+        lastPath.Clear();
+        lastTarget = null;
+
+        int want = Random.Shared.Next(7, 12); // 7~11 个节点
+        int guard = 0;
+        while (NodeCountOf(root) < want && guard++ < 500)
+        {
+            int v = Random.Shared.Next(-99, 100);
+            if (!Contains(root, v))
+            {
+                InsertRaw(v);
+            }
+        }
+
+        Succeed($"随机生成 {NodeCountOf(root)} 个节点（值范围 -99~99），AVL 保证高度平衡。");
+    }
+
+    private void ClearAll()
+    {
+        FinalizeSteps();
+        root = null;
+        lastPath.Clear();
+        lastTarget = null;
+        Succeed("已清空。");
+    }
+
+    // ---- 核心：插入 / 删除 + 回溯旋转 ----
+
+    /// <summary>静默插入（不生成回放步骤），用于建基础树。</summary>
+    private void InsertRaw(int v)
+    {
+        InsertBst(v);
+
+        var chain = new List<AvlNode>();
+        var w = root!;
+        while (w.Value != v)
+        {
+            chain.Add(w);
+            w = v < w.Value ? w.Left! : w.Right!;
+        }
+
+        Retrace(chain, null, new List<int>(), v);
+    }
+
+    /// <summary>带过程记录的插入：挂入 → 回溯（失衡/旋转各记一步）→ 完成。</summary>
+    private List<AvlStep> BuildInsertSteps(int v)
+    {
+        var steps = new List<AvlStep>();
+
+        var pathVals = new List<int>();
+        var cur = root;
+        while (cur is not null)
+        {
+            pathVals.Add(cur.Value);
+            cur = v < cur.Value ? cur.Left : cur.Right;
+        }
+        pathVals.Add(v);
+
+        InsertBst(v);
+        steps.Add(new AvlStep($"插入 {v}：比较路径 {Fmt(pathVals)}，新叶子已挂入，开始自底向上检查平衡。",
+            "info", root?.Clone(), pathVals, v, new List<int>()));
+
+        var chain = new List<AvlNode>();
+        var w = root!;
+        while (w.Value != v)
+        {
+            chain.Add(w);
+            w = v < w.Value ? w.Left! : w.Right!;
+        }
+
+        bool rotated = Retrace(chain, steps, pathVals, v);
+        if (!rotated)
+        {
+            steps.Add(new AvlStep("沿途各节点 BF 均在 ±1 内，无需旋转。", "info", root?.Clone(), pathVals, v, new List<int>()));
+        }
+
+        steps.Add(new AvlStep($"插入完成：树高 {HeightOf(root)}，共 {NodeCountOf(root)} 个节点。",
+            "done", root?.Clone(), pathVals, v, new List<int>()));
+        return steps;
+    }
+
+    /// <summary>
+    /// 自底向上回溯链上各节点：更新高度、失衡则旋转并修复父指针。
+    /// steps 非 null 时记录「发现失衡」「旋转完成」两类步骤；
+    /// isInsert 为 true 时旋转一次后即停（插入旋转后子树高度复原，祖先不会再失衡）。
+    /// </summary>
+    private bool Retrace(List<AvlNode> chain, List<AvlStep>? steps, List<int> pathVals, int? insertVal)
+    {
+        bool rotated = false;
+
+        for (int i = chain.Count - 1; i >= 0; i--)
+        {
+            var n = chain[i];
+            UpdateHeight(n);
+            int bf = Bf(n);
+            if (Math.Abs(bf) <= 1)
+            {
+                continue;
+            }
+
+            int lh = H(n.Left);
+            int rh = H(n.Right);
+            var pivots = new List<int> { n.Value };
+            string kind;
+            AvlNode newSub;
+
+            if (bf > 1 && H(n.Left!.Left) >= H(n.Left!.Right))
+            {
+                kind = "LL（右旋）";
+                newSub = RotateRight(n);
+            }
+            else if (bf > 1)
+            {
+                kind = "LR（先左旋后右旋）";
+                pivots.Add(n.Left!.Value);
+                n.Left = RotateLeft(n.Left!);
+                newSub = RotateRight(n);
+            }
+            else if (H(n.Right!.Right) >= H(n.Right!.Left))
+            {
+                kind = "RR（左旋）";
+                newSub = RotateLeft(n);
+            }
+            else
+            {
+                kind = "RL（先右旋后左旋）";
+                pivots.Add(n.Right!.Value);
+                n.Right = RotateRight(n.Right!);
+                newSub = RotateLeft(n);
+            }
+
+            pivots.Add(newSub.Value);
+
+            // 修复父指针（旋转只重排 n 的子树内部，祖先链对象引用仍然有效）
+            if (i == 0)
+            {
+                root = newSub;
+            }
+            else if (newSub.Value < chain[i - 1].Value)
+            {
+                chain[i - 1].Left = newSub;
+            }
+            else
+            {
+                chain[i - 1].Right = newSub;
+            }
+
+            rotated = true;
+            if (steps is not null)
+            {
+                steps.Add(new AvlStep($"节点 {n.Value} 失衡：BF = 左高 {lh} − 右高 {rh} = {bf}，触发 {kind}。",
+                    "warn", root?.Clone(), pathVals, insertVal, pivots));
+                steps.Add(new AvlStep($"{kind} 完成：{n.Value} 所在子树的新根为 {newSub.Value}（琥珀色为旋转涉及节点）。",
+                    "rotate", root?.Clone(), pathVals, insertVal, pivots));
+            }
+
+            if (insertVal is not null)
+            {
+                break; // 插入场景最多一次旋转
+            }
+        }
+
+        return rotated;
+    }
+
+    /// <summary>BST 规则挂入新叶子（调用前保证值不重复）。</summary>
+    private void InsertBst(int v)
+    {
+        if (root is null)
+        {
+            root = new AvlNode(v);
+            return;
+        }
+
+        var cur = root;
+        while (true)
+        {
+            if (v < cur.Value)
+            {
+                if (cur.Left is null)
+                {
+                    cur.Left = new AvlNode(v);
+                    return;
+                }
+
+                cur = cur.Left;
+            }
+            else
+            {
+                if (cur.Right is null)
+                {
+                    cur.Right = new AvlNode(v);
+                    return;
+                }
+
+                cur = cur.Right;
+            }
+        }
+    }
+
+    // ---- AVL 基础运算 ----
+
+    private static int H(AvlNode? n) => n?.Height ?? 0;
+
+    /// <summary>结构递归实测高度（不依赖 Height 字段的维护状态）。</summary>
+    private static int HeightOf(AvlNode? n) =>
+        n is null ? 0 : 1 + Math.Max(HeightOf(n.Left), HeightOf(n.Right));
+
+    private static void UpdateHeight(AvlNode n) => n.Height = 1 + Math.Max(H(n.Left), H(n.Right));
+
+    private static int Bf(AvlNode n) => H(n.Left) - H(n.Right);
+
+    private static AvlNode RotateRight(AvlNode y)
+    {
+        var x = y.Left!;
+        var t = x.Right;
+        x.Right = y;
+        y.Left = t;
+        UpdateHeight(y);
+        UpdateHeight(x);
+        return x;
+    }
+
+    private static AvlNode RotateLeft(AvlNode x)
+    {
+        var y = x.Right!;
+        var t = y.Left;
+        y.Left = x;
+        x.Right = t;
+        UpdateHeight(x);
+        UpdateHeight(y);
+        return y;
+    }
+
+    private static int NodeCountOf(AvlNode? n) =>
+        n is null ? 0 : 1 + NodeCountOf(n.Left) + NodeCountOf(n.Right);
+
+    private static bool Contains(AvlNode? n, int v)
+    {
+        while (n is not null)
+        {
+            if (v == n.Value)
+            {
+                return true;
+            }
+
+            n = v < n.Value ? n.Left : n.Right;
+        }
+
+        return false;
+    }
+
+    // ---- 树形图布局（横向 = 中序列号，纵向 = 深度）----
+
+    private int SvgWidth => Count == 0 ? 100 : PadX * 2 + (Count - 1) * ColGap;
+
+    private int SvgHeight => Height == 0 ? 100 : PadY * 2 + (Height - 1) * RowGap;
+
+    private List<LNode> TreeNodes
+    {
+        get
+        {
+            var nodes = new List<LNode>();
+            var dr = DisplayRoot;
+            if (dr is null)
+            {
+                return nodes;
+            }
+
+            List<int> path;
+            int? target;
+            List<int> pivots;
+            if (CurrentStep is { } st)
+            {
+                path = st.Path;
+                target = st.Target;
+                pivots = st.Pivots;
+            }
+            else
+            {
+                path = lastPath;
+                target = lastTarget;
+                pivots = new List<int>();
+            }
+
+            var pathSet = new HashSet<int>(path);
+            var pivotSet = new HashSet<int>(pivots);
+            int col = 0;
+
+            void Walk(AvlNode? n, int depth)
+            {
+                if (n is null)
+                {
+                    return;
+                }
+
+                Walk(n.Left, depth + 1);
+
+                bool onPath = pathSet.Contains(n.Value);
+                nodes.Add(new LNode(n.Value, PadX + col * ColGap, PadY + depth * RowGap,
+                    onPath, onPath && target == n.Value, pivotSet.Contains(n.Value)));
+                col++;
+
+                Walk(n.Right, depth + 1);
+            }
+
+            Walk(dr, 0);
+            return nodes;
+        }
+    }
+
+    private List<LEdge> TreeEdges
+    {
+        get
+        {
+            var edges = new List<LEdge>();
+            var dr = DisplayRoot;
+            if (dr is null)
+            {
+                return edges;
+            }
+
+            List<int> path;
+            if (CurrentStep is { } st)
+            {
+                path = st.Path;
+            }
+            else
+            {
+                path = lastPath;
+            }
+
+            var pathSet = new HashSet<int>(path);
+
+            // 第一遍：中序给每个节点定位
+            var pos = new Dictionary<AvlNode, (int X, int Y)>();
+            int col = 0;
+
+            void Place(AvlNode? n, int depth)
+            {
+                if (n is null)
+                {
+                    return;
+                }
+
+                Place(n.Left, depth + 1);
+                pos[n] = (PadX + col * ColGap, PadY + depth * RowGap);
+                col++;
+                Place(n.Right, depth + 1);
+            }
+
+            Place(dr, 0);
+
+            // 第二遍：自上而下连父 → 子线
+            void Link(AvlNode? n)
+            {
+                if (n is null)
+                {
+                    return;
+                }
+
+                foreach (var c in new[] { n.Left, n.Right })
+                {
+                    if (c is not null && pos.TryGetValue(c, out var child))
+                    {
+                        var me = pos[n];
+                        edges.Add(new LEdge(me.X, me.Y, child.X, child.Y,
+                            pathSet.Contains(n.Value) && pathSet.Contains(c.Value)));
+                    }
+                }
+
+                Link(n.Left);
+                Link(n.Right);
+            }
+
+            Link(dr);
+            return edges;
+        }
+    }
+
+    // ---- 遍历 ----
+
+    private void SetTraversal(string key) => traversal = key;
+
+    private List<int> RunTraversal(string key) => key switch
+    {
+        "pre" => PreOrder(DisplayRoot),
+        "post" => PostOrder(DisplayRoot),
+        "level" => LevelOrder(DisplayRoot),
+        _ => InOrder(DisplayRoot),
+    };
+
+    private static List<int> PreOrder(AvlNode? n)
+    {
+        var r = new List<int>();
+        Pre(n, r);
+        return r;
+    }
+
+    private static void Pre(AvlNode? n, List<int> r)
+    {
+        if (n is null)
+        {
+            return;
+        }
+
+        r.Add(n.Value);
+        Pre(n.Left, r);
+        Pre(n.Right, r);
+    }
+
+    private static List<int> InOrder(AvlNode? n)
+    {
+        var r = new List<int>();
+        In(n, r);
+        return r;
+    }
+
+    private static void In(AvlNode? n, List<int> r)
+    {
+        if (n is null)
+        {
+            return;
+        }
+
+        In(n.Left, r);
+        r.Add(n.Value);
+        In(n.Right, r);
+    }
+
+    private static List<int> PostOrder(AvlNode? n)
+    {
+        var r = new List<int>();
+        Post(n, r);
+        return r;
+    }
+
+    private static void Post(AvlNode? n, List<int> r)
+    {
+        if (n is null)
+        {
+            return;
+        }
+
+        Post(n.Left, r);
+        Post(n.Right, r);
+        r.Add(n.Value);
+    }
+
+    private static List<int> LevelOrder(AvlNode? n)
+    {
+        var r = new List<int>();
+        if (n is null)
+        {
+            return r;
+        }
+
+        var queue = new Queue<AvlNode>();
+        queue.Enqueue(n);
+        while (queue.Count > 0)
+        {
+            var cur = queue.Dequeue();
+            r.Add(cur.Value);
+            if (cur.Left is not null) queue.Enqueue(cur.Left);
+            if (cur.Right is not null) queue.Enqueue(cur.Right);
+        }
+
+        return r;
+    }
+
+    // ---- 辅助 ----
+
+    private bool TryReadValue(out int v)
+    {
+        v = 0;
+        var s = inputVal?.Trim();
+
+        if (string.IsNullOrEmpty(s))
+        {
+            Fail("请先输入节点值。");
+            return false;
+        }
+
+        if (!int.TryParse(s, out v) || v < -9999 || v > 9999)
+        {
+            Fail("请输入 -9999 ~ 9999 之间的整数。");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string Fmt(List<int> path) => string.Join(" → ", path);
+
+    private void Fail(string m)
+    {
+        message = m;
+        msgIsError = true;
+    }
+
+    private void Succeed(string m)
+    {
+        message = m;
+        msgIsError = false;
+    }
+
+    private void ResetMessage() => message = null;
+}

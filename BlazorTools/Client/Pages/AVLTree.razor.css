@@ -1,0 +1,37 @@
+﻿/* ==========================================================================
+   AVL树 · 页面专属样式（CSS 隔离，作用域仅限本组件）
+   —— 树形图通用样式在 wwwroot/css/theme.css「8.7 通用控件 III」段；
+      本页只保留 AVL 独有的「旋转过程回放控制条」与「旋转轴心高亮」。
+   ========================================================================== */
+
+/* ---- 回放控制条：上一步 / 下一步 / 步骤计数 / 跳到结尾 ---- */
+.replay-bar {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    flex-wrap: wrap;
+    margin-bottom: .85rem;
+    padding: .6rem .75rem;
+    border: 1px solid rgba(var(--accent-rgb), .28);
+    border-radius: var(--r-sm);
+    background: rgba(var(--accent-rgb), .05);
+}
+
+.replay-pos {
+    min-width: 7.5em;
+    text-align: center;
+    color: var(--accent);
+    font: 700 11px/1.6 var(--font-mono);
+    letter-spacing: .12em;
+}
+
+/* ---- AVL 专属：旋转涉及节点（琥珀色警示，优先级高于路径/目标色） ---- */
+.tree-node.is-pivot circle {
+    fill: rgba(255, 176, 32, .16);
+    stroke: var(--warn);
+    filter: drop-shadow(0 0 8px rgba(255, 176, 32, .45));
+}
+
+.tree-node.is-pivot text { fill: #ffe6bd; }
+
+.lg-pivot { background: rgba(255, 176, 32, .16); border: 1.5px solid var(--warn); }

@@ -7,6 +7,7 @@
    7. 卡片 (Hero / Box / Panel) 8. 表单与按钮
    8.5 通用控件：字段栅格 / 胶囊按钮 / 结果卡片 / 提示条
    8.6 通用控件 II：面板标题 / 双栏 IO / 输出框 / 文件选择 / 预览框 / 复选组 / 键值表
+   8.7 通用控件 III：树形图（SVG 节点 / 连线 / 舞台 / 图例，BinaryTree 与 AVLTree 共用）
    9. 表格 / 链接 / 其它       10. 启动动画 / 错误 UI / 响应式
    --------------------------------------------------------------------------
    换色：给 <html> 加 data-accent="violet" | "mint" | "amber" 即可换主色。
@@ -1651,6 +1652,110 @@ html[data-motion="off"] .spin::before { animation: none; }
     .kv-item { grid-template-columns: 1fr; gap: .15rem; }
     .panel-head { flex-wrap: wrap; }
     .panel-tools { margin-left: 0; width: 100%; }
+}
+
+/* ============ 8.7 通用控件 III：树形图（SVG 可视化） ============
+   —— BinaryTree / AVLTree 等树形可视化组件共用，不带业务语义：
+      .tree-stage   树形图舞台（点阵底，可滚动）
+      .tree-svg     SVG 根元素
+      .tree-edge    父子连线（.is-path = 比较路径上的连线）
+      .tree-node    节点组（circle + text；.is-path = 路径上 / .is-target = 操作目标）
+      .tree-empty   空树提示
+      .tree-legend  图例（.lg-node / .lg-path / .lg-target 色点）
+   —— 页面专属扩展（如 AVL 的旋转节点 .is-pivot）写在自己的 Xxx.razor.css 里。
+   ========================================================================== */
+
+.tree-stage {
+    max-height: 480px;
+    padding: 1.1rem;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background:
+        radial-gradient(circle at 16% 18%, rgba(var(--accent-rgb), .05), transparent 46%),
+        radial-gradient(rgba(255, 255, 255, .045) 1px, transparent 1px) 0 0 / 24px 24px,
+        rgba(4, 7, 14, .62);
+}
+
+.tree-svg { display: block; }
+
+.tree-edge {
+    stroke: rgba(130, 165, 220, .3);
+    stroke-width: 1.6;
+    transition: stroke .18s ease;
+}
+
+    .tree-edge.is-path {
+        stroke: rgba(var(--accent-rgb), .75);
+        stroke-width: 2.2;
+    }
+
+.tree-node circle {
+    fill: rgba(11, 17, 31, .92);
+    stroke: rgba(130, 165, 220, .5);
+    stroke-width: 1.6;
+    /* cx / cy 是 SVG2 几何属性，Chromium/Firefox 可过渡——AVL 回放步进时节点平滑换位 */
+    transition: stroke .18s ease, fill .18s ease, cx .28s ease, cy .28s ease;
+}
+
+.tree-node text {
+    fill: var(--txt);
+    font: 600 13px/1 var(--font-mono);
+    text-anchor: middle;
+    dominant-baseline: central;
+    pointer-events: none;
+}
+
+    /* 比较路径上的节点 */
+    .tree-node.is-path circle {
+        fill: rgba(var(--accent-rgb), .14);
+        stroke: var(--accent);
+    }
+
+    .tree-node.is-path text { fill: #eafcff; }
+
+    /* 操作目标节点（插入落点 / 删除目标，绿 = 操作成功落点） */
+    .tree-node.is-target circle {
+        fill: rgba(0, 255, 163, .16);
+        stroke: var(--ok);
+        filter: drop-shadow(0 0 8px rgba(0, 255, 163, .5));
+    }
+
+    .tree-node.is-target text { fill: #b8ffe4; }
+
+.tree-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.1rem;
+    margin-top: .8rem;
+    color: var(--txt-3);
+    font-size: .76rem;
+}
+
+.tree-legend i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: .4rem;
+    border-radius: 50%;
+    vertical-align: -1px;
+}
+
+.lg-node { background: rgba(11, 17, 31, .9); border: 1.5px solid rgba(130, 165, 220, .5); }
+.lg-path { background: rgba(var(--accent-rgb), .14); border: 1.5px solid var(--accent); }
+.lg-target { background: rgba(0, 255, 163, .16); border: 1.5px solid var(--ok); }
+
+/* ---- 空树 ---- */
+.tree-empty {
+    display: grid;
+    place-items: center;
+    min-height: 170px;
+    border: 1px dashed var(--line);
+    border-radius: var(--r-sm);
+    color: var(--txt-3);
+    font: 600 10px/1.7 var(--font-mono);
+    letter-spacing: .16em;
+    text-transform: uppercase;
 }
 
 /* ============ 9. 链接 / 表格 / 其它 ============ */
