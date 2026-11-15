@@ -59,4 +59,14 @@
 		<Folder Include="Properties\PublishProfiles\" />
 	</ItemGroup>
 
+	<!-- 发布产物瘦身：删除裸 ffmpeg-core.wasm（31.9MB）及其 .gz（约 8MB）。
+	     ffmpeg-convert.js 运行时优先加载 Brotli 版 ffmpeg-core.wasm.br（约 10MB，发布管线生成），
+	     裸 .wasm 仅在 .br 不存在时回退；.br 缺失只发生在 dev 环境（dev 走静态资源管线不受本目标影响），
+	     生产环境 .br 恒存在，故裸文件与 .gz 在发布产物中为死重。
+	     service-worker-assets.js 会残留裸 .wasm 条目，但 service-worker.js 为空壳 stub 不做 precache，无害。 -->
+	<Target Name="RemoveFfmpegCoreWasmFromPublish" AfterTargets="Publish">
+		<Delete Files="$(PublishDir)wwwroot\_content\BlazorTools.FFmpegConvert\ffmpeg\ffmpeg-core.wasm" Condition="Exists('$(PublishDir)wwwroot\_content\BlazorTools.FFmpegConvert\ffmpeg\ffmpeg-core.wasm')" />
+		<Delete Files="$(PublishDir)wwwroot\_content\BlazorTools.FFmpegConvert\ffmpeg\ffmpeg-core.wasm.gz" Condition="Exists('$(PublishDir)wwwroot\_content\BlazorTools.FFmpegConvert\ffmpeg\ffmpeg-core.wasm.gz')" />
+	</Target>
+
 </Project>
