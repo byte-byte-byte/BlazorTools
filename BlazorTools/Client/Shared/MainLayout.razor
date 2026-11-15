@@ -29,7 +29,14 @@
                 }
             </div>
             <div class="hud-status">
-                <span class="chip chip-live"><i class="dot"></i>ONLINE</span>
+                @if (isNetPage)
+                {
+                    <span class="chip chip-net" title="本页会调用第三方 API：IP / DNS 数据将发送到外部服务器查询"><i class="dot"></i>REMOTE</span>
+                }
+                else
+                {
+                    <span class="chip chip-live" title="数据全程在本机浏览器内处理，不上传任何服务器"><i class="dot"></i>LOCAL</span>
+                }
                 <span class="chip">@RuntimeTag</span>
                 <span class="chip">@clock</span>
             </div>
@@ -62,6 +69,8 @@
     private string clock = "--:--:--";
     private string[] crumbs = Array.Empty<string>();
     private string homeHref = "/";
+    /// <summary>当前页是否调用第三方 API（IP Info / DNS 泄露），用于切换状态徽标。</summary>
+    private bool isNetPage;
 
     protected override void OnInitialized()
     {
@@ -90,6 +99,7 @@
         crumbs = path.Length == 0
             ? new[] { "home" }
             : path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        isNetPage = path is "ipinfo" or "dnsleak";
     }
 
     public void Dispose()

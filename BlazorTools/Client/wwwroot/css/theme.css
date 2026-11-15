@@ -544,6 +544,14 @@ main {
 
 .chip-live { border-color: rgba(0, 255, 163, .3); color: #b8ffe4; }
 
+/* 调用第三方 API 的页面（IP Info / DNS 泄露）：橙色 + 快闪，提示数据会出本机 */
+.chip-net { border-color: rgba(255, 176, 32, .35); color: #ffe2b0; }
+    .chip-net .dot {
+        background: var(--warn);
+        box-shadow: 0 0 8px var(--warn);
+        animation: blink 1s ease-in-out infinite;
+    }
+
 .hud-foot {
     display: flex;
     align-items: center;
@@ -1919,7 +1927,7 @@ pre {
 
 @media (max-width: 640.98px) {
     .hud-bar { height: 3.2rem; padding: 0 .9rem; }
-    .hud-status .chip:not(.chip-live) { display: none; }
+    .hud-status .chip:not(.chip-live):not(.chip-net) { display: none; }
     .sidebar { border-bottom: 1px solid var(--line); }
     .content { padding: 1.2rem .95rem 2rem; }
     .hero { padding: 1.25rem 1.1rem; }
