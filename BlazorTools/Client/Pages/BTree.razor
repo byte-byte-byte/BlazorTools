@@ -102,41 +102,44 @@
                  viewBox="0 0 @SvgWidth @SvgHeight" role="img" aria-label="B 树结构图">
                 @foreach (var e in TreeEdges)
                 {
-                    <line class="tree-edge @(e.OnPath ? "is-path" : null)"
-                          x1="@e.X1" y1="@e.Y1" x2="@e.X2" y2="@e.Y2" />
+                    <g class="bt-edge @(e.OnPath ? "is-path" : null)" @key="e.Key"
+                       style="transform: translate(@(e.Sx)px, @(e.Sy)px) rotate(@(e.Ang)deg) scaleX(@e.Len)">
+                        <line class="tree-edge @(e.OnPath ? "is-path" : null)" x1="0" y1="0" x2="1" y2="0"
+                              vector-effect="non-scaling-stroke" />
+                    </g>
                 }
                 @foreach (var n in TreeNodes)
                 {
-                    <g class="bt-node" @key="n.Key">
+                    <g class="bt-node" @key="n.Seq" style="transform: translate(@(n.X)px, @(n.Y)px)">
                         @* key 单元格的染色层按圆角矩形裁剪，避免方块溢出节点圆角 *@
                         <defs>
-                            <clipPath id="btc-@n.Key">
-                                <rect x="@n.X" y="@n.Y" width="@n.W" height="@NodeH" rx="6" />
+                            <clipPath id="btc-@n.Seq">
+                                <rect x="0" y="0" width="@n.W" height="@NodeH" rx="6" />
                             </clipPath>
                         </defs>
                         <rect class="bt-box @(n.Empty ? "is-empty" : null)"
-                              x="@n.X" y="@n.Y" width="@n.W" height="@NodeH" rx="6" />
-                        <g clip-path="url(#btc-@n.Key)">
+                              x="0" y="0" width="@n.W" height="@NodeH" rx="6" />
+                        <g clip-path="url(#btc-@n.Seq)">
                             @for (int i = 0; i < n.Keys.Length; i++)
                             {
                                 <g class="@n.CellCls[i]">
-                                    <rect class="bt-cell-bg" x="@(n.X + i * KeyW)" y="@n.Y"
+                                    <rect class="bt-cell-bg" x="@(i * KeyW)" y="0"
                                           width="@KeyW" height="@NodeH" />
-                                    <text class="bt-key" x="@(n.X + i * KeyW + KeyW / 2)"
-                                          y="@(n.Y + NodeH / 2)">@n.Keys[i]</text>
+                                    <text class="bt-key" x="@(i * KeyW + KeyW / 2)"
+                                          y="@(NodeH / 2)">@n.Keys[i]</text>
                                 </g>
                             }
                             @if (n.Empty)
                             {
                                 <g class="bt-cell">
-                                    <text class="bt-key bt-key-empty" x="@(n.X + n.W / 2)"
-                                          y="@(n.Y + NodeH / 2)">∅</text>
+                                    <text class="bt-key bt-key-empty" x="@(n.W / 2)"
+                                          y="@(NodeH / 2)">∅</text>
                                 </g>
                             }
                             @for (int i = 1; i < n.Keys.Length; i++)
                             {
-                                <line class="bt-sep" x1="@(n.X + i * KeyW)" y1="@n.Y"
-                                      x2="@(n.X + i * KeyW)" y2="@(n.Y + NodeH)" />
+                                <line class="bt-sep" x1="@(i * KeyW)" y1="0"
+                                      x2="@(i * KeyW)" y2="@NodeH" />
                             }
                         </g>
                     </g>
@@ -185,18 +188,29 @@
 
     private static readonly int[] Orders = { 3, 4, 5 };
 
+    /// <summary>节点稳定标识发生器（见 BNode.Seq）。</summary>
+    private static int seqGen = 0;
+
     /// <summary>B 树节点：有序 key 列表 + 孩子指针列表（叶子为空），孩子数恒为 key 数 + 1。</summary>
     private sealed class BNode
     {
+        /// <summary>稳定标识：克隆（回放快照）时保留，跨步骤一致的节点共用同一个
+        /// DOM 元素（@key），位置变化交给 CSS 过渡 → 步进时产生平滑位移动画。</summary>
+        public readonly int Seq;
+
         public List<int> Keys = new();
         public List<BNode> Children = new();
 
         public bool IsLeaf => Children.Count == 0;
 
-        /// <summary>整棵子树深拷贝，用于过程回放快照。</summary>
+        public BNode() => Seq = ++seqGen;
+
+        private BNode(int seq) => Seq = seq;
+
+        /// <summary>整棵子树深拷贝（保留 Seq），用于过程回放快照。</summary>
         public BNode Clone()
         {
-            var c = new BNode();
+            var c = new BNode(Seq);
             c.Keys.AddRange(Keys);
             foreach (var ch in Children)
             {
@@ -214,11 +228,12 @@
     /// <param name="Hot">本步分裂 / 借位 / 合并涉及的 key（橙色）。</param>
     private sealed record BStep(string Text, string Kind, BNode? Root, List<int> Path, int? Target, List<int> Hot);
 
-    /// <summary>树形图布局：一个节点（左下角坐标 + 宽度 + 每个 key 的 class）。</summary>
-    private sealed record LNode(double X, double Y, double W, int[] Keys, string[] CellCls, bool Empty, string Key);
+    /// <summary>树形图布局：一个节点（g 的平移坐标 + 宽度 + 每个 key 的 class）。</summary>
+    private sealed record LNode(double X, double Y, double W, int[] Keys, string[] CellCls, bool Empty, int Seq);
 
-    /// <summary>树形图布局：一条父子连线。</summary>
-    private sealed record LEdge(double X1, double Y1, double X2, double Y2, bool OnPath);
+    /// <summary>树形图布局：一条父子连线。线画成单位长度、由 g 的
+    /// translate+rotate+scaleX 摆放——三段全在 transform 里，步进时可整体 CSS 过渡。</summary>
+    private sealed record LEdge(double Sx, double Sy, double Ang, double Len, bool OnPath, string Key);
 
     private BNode? root;
     private List<BStep>? pendingSteps;
@@ -733,16 +748,15 @@
 
             node.Keys.RemoveRange(mid, t - mid);
 
-            if (steps is not null)
-            {
-                steps.Add(new BStep(
-                    $"节点 {before} 溢出（{t} 个 key > 上限 {MaxKeys}）：取正中间的 key {upKey} 作为分裂点，左半 {NodeText(node)}、右半 {NodeText(right)} 各自成为独立节点。",
-                    "warn", root.Clone(), pathKeys, v, new List<int> { upKey }));
-            }
+            // 内部节点分裂时的孩子分家说明：分隔 key 左侧的孩子归左半、右侧的归右半
+            // ——叶子分裂无孩子，不附加
+            string kids = node.IsLeaf
+                ? ""
+                : $" 孩子指针随区间走：{upKey} 左侧的 {mid + 1} 个孩子归左半、右侧的 {t - mid} 个孩子归右半——每个孩子子树里的 key 都必须夹在相邻两个分隔 key 之间，跨不过 {upKey}，否则搜索就会走错分支。";
 
             if (idx == 0)
             {
-                // 分裂的是根：中间 key 成为新的根，树高 +1
+                // 分裂的是根：中间 key 升为新根，左右两半成为它的孩子，树高 +1（一步到位）
                 var newRoot = new BNode();
                 newRoot.Keys.Add(upKey);
                 newRoot.Children.Add(node);
@@ -752,7 +766,7 @@
                 if (steps is not null)
                 {
                     steps.Add(new BStep(
-                        $"分裂的正是根节点：{upKey} 升为新的根，{NodeText(node)} 与 {NodeText(right)} 成为它的两个孩子，所有叶子仍在同一层，树高 +1。",
+                        $"节点 {before} 溢出（{t} 个 key > 上限 {MaxKeys}）且它正是根：中间 key {upKey} 升为新的根，左半 {NodeText(node)} 与右半 {NodeText(right)} 成为它的两个孩子，所有叶子仍在同一层，树高 +1。{kids}",
                         "warn", root.Clone(), pathKeys, v, new List<int> { upKey }));
                 }
 
@@ -761,13 +775,26 @@
 
             var parent = chain[idx - 1];
             int pos = IndexOfChild(parent, node);
-            parent.Keys.Insert(pos, upKey);
+
+            // 先把右半挂回父节点（分隔 key 尚未上移）再拍快照：左右两半同屏可见，
+            // 「中间 key 上移」作为下一帧单独呈现
             parent.Children.Insert(pos + 1, right);
 
             if (steps is not null)
             {
                 steps.Add(new BStep(
-                    $"{upKey} 上移插入父节点，父节点变为 {NodeText(parent)}（第 {pos + 1} 个 key 位），右半 {NodeText(right)} 成为父的第 {pos + 2} 个孩子。",
+                    $"节点 {before} 溢出（{t} 个 key > 上限 {MaxKeys}）：以正中间的 key {upKey} 为界一分为二——左半 {NodeText(node)}、右半 {NodeText(right)} 先并列挂回原位（橙色），{upKey} 暂时取出、即将上移到父节点。{kids}",
+                    "warn", root.Clone(), pathKeys, v, new List<int>(node.Keys.Concat(right.Keys))));
+            }
+
+            // 中间 key 上移进父节点，恰好落在左右两半之间
+            parent.Keys.Insert(pos, upKey);
+
+            if (steps is not null)
+            {
+                steps.Add(new BStep(
+                    $"{upKey} 上移插入父节点，恰好落在左右两半之间的分隔位，父节点变为 {NodeText(parent)}（{parent.Keys.Count} 个 key）" +
+                    (parent.Keys.Count > MaxKeys ? "——父节点也超过上限，将继续向上分裂。" : "，未超上限。"),
                     "warn", root.Clone(), pathKeys, v, new List<int> { upKey }));
             }
 
@@ -1006,7 +1033,6 @@
 
         var pos = new Dictionary<BNode, (double X, double Y, double W)>();
         var nodes = cachedNodes;
-        int seq = 0;
 
         void Walk(BNode n, double left, int depth)
         {
@@ -1038,7 +1064,7 @@
             }
 
             pos[n] = (nx, ny, own);
-            nodes.Add(new LNode(nx, ny, own, keys, cls, keys.Length == 0, "n" + seq++));
+            nodes.Add(new LNode(Math.Round(nx, 1), Math.Round(ny, 1), own, keys, cls, keys.Length == 0, n.Seq));
             cachedDepth = Math.Max(cachedDepth, depth);
 
             if (!n.IsLeaf)
@@ -1069,14 +1095,27 @@
         {
             if (pos.TryGetValue(n, out var p))
             {
-                foreach (var c in n.Children)
+                for (int i = 0; i < n.Children.Count; i++)
                 {
-                    if (pos.TryGetValue(c, out var cp))
+                    var c = n.Children[i];
+                    if (!pos.TryGetValue(c, out var cp))
                     {
-                        double sx = Math.Clamp(cp.X + cp.W / 2, p.X + 6, p.X + p.W - 6);
-                        cachedEdges!.Add(new LEdge(sx, p.Y + NodeH, cp.X + cp.W / 2, cp.Y,
-                            OnPath(n) && OnPath(c)));
+                        continue;
                     }
+
+                    // 孩子指针位于父节点相邻两个 key 之间：连线从「第 i 个分隔槽」出发
+                    // （恰好落在 key i-1 与 key i 之间的竖线处；首尾孩子从盒子左右缘出发），
+                    // 明确每个孩子挂在哪两个分隔 key 的区间里——例如 [47] 挂在 46 与 50 之间，
+                    // 而不是「50 名下」
+                    double sx = Math.Clamp(p.X + i * KeyW, p.X + 5, p.X + p.W - 5);
+                    double sy = p.Y + NodeH;
+                    double dx = cp.X + cp.W / 2 - sx;
+                    double dy = cp.Y - sy;
+                    double len = Math.Sqrt(dx * dx + dy * dy);
+                    double ang = Math.Atan2(dy, dx) * 180.0 / Math.PI;
+                    cachedEdges!.Add(new LEdge(Math.Round(sx, 1), Math.Round(sy, 1),
+                        Math.Round(ang, 2), Math.Round(len, 1), OnPath(n) && OnPath(c),
+                        $"e{n.Seq}-{c.Seq}"));
                 }
             }
 

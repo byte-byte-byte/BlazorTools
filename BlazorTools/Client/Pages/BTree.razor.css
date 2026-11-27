@@ -5,6 +5,8 @@
    —— B 树的节点是「多 key 矩形盒」：用 rect 画盒子、竖线做 key 分隔，
       所以不复用 .tree-node（那是圆节点），只在单元格上做高亮
       （优先级：橙 is-hot > 绿 is-target > 青 is-path）。
+   —— 动画：节点 / 连线都用 g 的 transform 定位，@key 跨步骤复用 DOM 元素，
+      位置变化由 transition 平滑过渡（步进时节点滑到新位）；新出现的元素淡入。
    ========================================================================== */
 
 /* ---- 节点盒 ---- */
@@ -12,7 +14,7 @@
     fill: rgba(11, 17, 31, .92);
     stroke: rgba(130, 165, 220, .55);
     stroke-width: 1.6;
-    transition: stroke .18s ease, fill .18s ease, x .28s ease, y .28s ease;
+    transition: stroke .18s ease, fill .18s ease;
 }
 
 /* 下溢后暂时空掉的节点：虚线琥珀框 + ∅ */
@@ -39,6 +41,41 @@
 .bt-sep {
     stroke: rgba(130, 165, 220, .34);
     stroke-width: 1;
+}
+
+/* ---- 步进动画 ----
+   节点 / 连线由 g 的 transform（translate / rotate / scaleX）定位：
+   步骤切换时 Blazor 按 @key 复用元素、只改 transform，CSS 过渡产生
+   「节点滑到新位置、连线随之伸缩转向」的动画；新元素插入时淡入。 */
+.bt-node,
+.bt-edge {
+    transition: transform .45s cubic-bezier(.25, .8, .3, 1);
+    animation: bt-fade-in .45s ease both;
+}
+
+@keyframes bt-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+/* 本步分裂 / 借位 / 合并涉及的 key：橙色底轻脉冲一次，提示「正在变动」 */
+.bt-cell.is-hot .bt-cell-bg {
+    animation: bt-hot .9s ease;
+}
+
+@keyframes bt-hot {
+    0%, 100% { fill: rgba(255, 176, 32, .24); }
+    50% { fill: rgba(255, 176, 32, .46); }
+}
+
+/* 用户偏好减少动态效果时不做位移动画 */
+@media (prefers-reduced-motion: reduce) {
+    .bt-node,
+    .bt-edge,
+    .bt-cell.is-hot .bt-cell-bg {
+        transition: none;
+        animation: none;
+    }
 }
 
 /* ---- key 文字 ---- */
