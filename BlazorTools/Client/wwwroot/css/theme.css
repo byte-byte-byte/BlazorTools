@@ -1119,6 +1119,7 @@ hr {
       .form-panel   表单卡片容器（配合 .panel 使用）
       .form-grid / .field      自适应多列表单栅格 + 「标签 + 控件」单元
       .chip-row / .chip-btn    横向胶囊按钮组（可切换 .is-on）
+      .chip-hint    胶囊组末尾的灰色补充说明（如「3 阶：每节点 1~2 个 key」）
       .btn-row      按钮行
       .alert-box    提示条（默认错误；可加 .is-warn / .is-info 换色调）
       .metric-grid / .metric   结果卡片墙 + 键值卡片（.is-hi 强调 / .is-wide 整行）
@@ -1195,6 +1196,12 @@ hr {
         background: rgba(var(--accent-rgb), .16);
         box-shadow: 0 0 14px rgba(var(--accent-rgb), .28);
     }
+
+.chip-hint {
+    margin-left: .15rem;
+    color: var(--txt-3);
+    font: 500 11px/1.5 var(--font-mono);
+}
 
 .btn-row { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: 1.05rem; }
 
@@ -1663,13 +1670,13 @@ html[data-motion="off"] .spin::before { animation: none; }
 }
 
 /* ============ 8.7 通用控件 III：树形图（SVG 可视化） ============
-   —— BinaryTree / AVLTree / RBTree 等树形可视化组件共用，不带业务语义：
+   —— BinaryTree / AVLTree / RBTree / BTree 等树形可视化组件共用，不带业务语义：
       .tree-stage   树形图舞台（点阵底，可滚动）
       .tree-svg     SVG 根元素
       .tree-edge    父子连线（.is-path = 比较路径上的连线）
       .tree-node    节点组（circle + text；.is-path = 路径上 / .is-target = 操作目标）
       .tree-empty   空树提示
-      .tree-legend  图例（.lg-node / .lg-path / .lg-target 色点）
+      .tree-legend  图例（.lg-node / .lg-path / .lg-target / .lg-pivot 色点）
       .replay-bar   过程回放控制条（上一步 / 下一步）
    —— 页面专属扩展（如 AVL 的旋转节点 .is-pivot、RB 的红黑着色）写在自己的 Xxx.razor.css 里。
    ========================================================================== */
@@ -1753,6 +1760,7 @@ html[data-motion="off"] .spin::before { animation: none; }
 .lg-node { background: rgba(11, 17, 31, .9); border: 1.5px solid rgba(130, 165, 220, .5); }
 .lg-path { background: rgba(var(--accent-rgb), .14); border: 1.5px solid var(--accent); }
 .lg-target { background: rgba(0, 255, 163, .16); border: 1.5px solid var(--ok); }
+.lg-pivot { background: rgba(255, 176, 32, .16); border: 1.5px solid var(--warn); }
 
 /* ---- 空树 ---- */
 .tree-empty {

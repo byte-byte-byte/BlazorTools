@@ -1,0 +1,59 @@
+﻿/* ==========================================================================
+   B树 · 页面专属样式（CSS 隔离，作用域仅限本组件）
+   —— 树形图舞台 / 连线 / 回放控制条 / 空树提示 / 图例色点等通用样式在
+      wwwroot/css/theme.css「8.7 通用控件 III」段。
+   —— B 树的节点是「多 key 矩形盒」：用 rect 画盒子、竖线做 key 分隔，
+      所以不复用 .tree-node（那是圆节点），只在单元格上做高亮
+      （优先级：橙 is-hot > 绿 is-target > 青 is-path）。
+   ========================================================================== */
+
+/* ---- 节点盒 ---- */
+.bt-box {
+    fill: rgba(11, 17, 31, .92);
+    stroke: rgba(130, 165, 220, .55);
+    stroke-width: 1.6;
+    transition: stroke .18s ease, fill .18s ease, x .28s ease, y .28s ease;
+}
+
+/* 下溢后暂时空掉的节点：虚线琥珀框 + ∅ */
+.bt-box.is-empty {
+    fill: rgba(255, 176, 32, .06);
+    stroke: var(--warn);
+    stroke-dasharray: 4 3;
+}
+
+/* ---- key 单元格：底色透明，只负责叠色高亮 ---- */
+.bt-cell .bt-cell-bg {
+    fill: transparent;
+    transition: fill .18s ease;
+}
+
+    .bt-cell.is-path .bt-cell-bg { fill: rgba(var(--accent-rgb), .16); }
+    .bt-cell.is-target .bt-cell-bg { fill: rgba(0, 255, 163, .18); }
+    .bt-cell.is-hot .bt-cell-bg { fill: rgba(255, 176, 32, .24); }
+
+    /* 参与本步操作的数字再提亮一档 */
+    .bt-cell.is-hot .bt-key { fill: #ffe6bd; }
+
+/* ---- key 分隔线 ---- */
+.bt-sep {
+    stroke: rgba(130, 165, 220, .34);
+    stroke-width: 1;
+}
+
+/* ---- key 文字 ---- */
+.bt-key {
+    fill: var(--txt);
+    font: 600 13px/1 var(--font-mono);
+    text-anchor: middle;
+    dominant-baseline: central;
+    pointer-events: none;
+}
+
+.bt-key-empty { fill: var(--warn); }
+
+/* ---- 图例色点改成小方块，与 key 单元格形状一致 ---- */
+.tree-legend.bt-legend i { border-radius: 3px; }
+
+/* ---- 逐层结构文本 ---- */
+.bt-levels { margin-top: .6rem; line-height: 1.9; }

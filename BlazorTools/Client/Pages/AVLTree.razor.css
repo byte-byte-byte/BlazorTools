@@ -1,7 +1,7 @@
 ﻿/* ==========================================================================
    AVL树 · 页面专属样式（CSS 隔离，作用域仅限本组件）
    —— 树形图 / 回放控制条（.replay-bar / .replay-pos，AVL 与 RB 共用）等通用样式
-      在 wwwroot/css/theme.css「8.7 通用控件 III」段；
+      在 wwwroot/css/theme.css「8.7 通用控件 III」段（含图例色点 .lg-pivot）；
       本页只保留 AVL 独有的「旋转轴心高亮」。
    ========================================================================== */
 
@@ -14,4 +14,3 @@
 
 .tree-node.is-pivot text { fill: #ffe6bd; }
 
-.lg-pivot { background: rgba(255, 176, 32, .16); border: 1.5px solid var(--warn); }

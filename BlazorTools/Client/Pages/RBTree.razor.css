@@ -37,9 +37,7 @@
 /* 默认数字：红节点淡粉、黑节点走 theme 默认 */
 .tree-node.is-red:not(.is-path):not(.is-target):not(.is-pivot) text { fill: #ffc4cf; }
 
-/* ---- 图例色点（红黑树独有两色 + 沿用的橙色轴心） ---- */
+/* ---- 图例色点（红黑树独有的红 / 黑两色；橙色轴心点 .lg-pivot 已上移到 theme.css） ---- */
 .lg-red { background: rgba(255, 77, 109, .15); border: 1.5px solid var(--err); }
 
 .lg-black { background: rgba(11, 17, 31, .9); border: 1.5px solid rgba(158, 178, 205, .85); }
-
-.lg-pivot { background: rgba(255, 176, 32, .16); border: 1.5px solid var(--warn); }

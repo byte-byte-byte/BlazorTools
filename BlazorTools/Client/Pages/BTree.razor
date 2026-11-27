@@ -1,0 +1,1163 @@
+﻿@page "/btree"
+
+<PageTitle>B树 · BlazorTools</PageTitle>
+
+<h3>B 树</h3>
+
+<p class="page-note">
+    B 树是<b>多路平衡搜索树</b>：一个节点有序保存多个 key，key 之间夹着孩子指针（孩子数 = key 数 + 1），
+    所有叶子都在同一层——所以它天生平衡，树高远低于二叉树，是磁盘与数据库索引的基础结构。
+    <b>阶 m</b> 规定一个节点最多有 m 个孩子、m−1 个 key；除根之外每个节点至少 ⌈m/2⌉−1 个 key。
+    插入：沿比较路径落到叶子插入，key 数超过上限就<b>分裂</b>——中间 key 上移到父节点，左右两半成为兄弟，
+    父节点若也溢出则继续向上分裂，根分裂时树高 +1。
+    删除：key 在内部节点时先用<b>中序前驱</b>顶替，再从叶子删；叶子 key 数低于下限就<b>借位</b>（兄弟有富余）
+    或<b>合并</b>（兄弟也刚够，父节点的分隔 key 一起下移），必要时逐层向上，根被掏空则树高 −1。
+    每次操作生成完整快照，用<b>上一步 / 下一步</b>逐步观察「定位 → 插入/摘除 → 分裂/借位/合并 → 完成」。
+    图中<b>青色</b> = 比较路径上的 key、<b>绿色</b> = 本次插入 / 删除的 key、<b>橙色</b> = 本步分裂 / 借位 / 合并涉及的 key。
+</p>
+
+<div class="panel form-panel">
+    <div class="panel-head">
+        <span class="panel-title">操作</span>
+        <span class="panel-sub">整数 key · 上限 @MaxKeysTotal 个</span>
+    </div>
+
+    <div class="form-grid">
+        <div class="field">
+            <label for="bt-key">节点值</label>
+            <input id="bt-key" class="form-control" type="number" step="1"
+                   placeholder="例如 42"
+                   @bind="inputVal" @bind:event="oninput"
+                   @onkeydown='e => { if (e.Key == "Enter") Insert(); }' />
+        </div>
+    </div>
+
+    <div class="chip-row">
+        <span class="chip-row-label">阶数 m</span>
+        @foreach (var m in Orders)
+        {
+            <button type="button" class="chip-btn @(order == m ? "is-on" : null)"
+                    title="切换阶数后按现有 key 重建整棵树"
+                    @onclick="() => SetOrder(m)">@m 阶</button>
+        }
+        <span class="chip-hint">@order 阶：每节点 @MinKeys ~ @MaxKeys 个 key，最多 @order 个孩子</span>
+    </div>
+
+    <div class="btn-row">
+        <button type="button" class="btn btn-primary" @onclick="Insert">插入 key</button>
+        <button type="button" class="btn" @onclick="Remove">删除 key</button>
+        <button type="button" class="btn" @onclick="BuildRandom">随机建树</button>
+        <button type="button" class="btn" @onclick="ClearAll">清空</button>
+    </div>
+
+    @if (message is not null)
+    {
+        <div class="alert-box @(msgIsError ? null : "is-info")">
+            <span class="alert-box-ico" aria-hidden="true">!</span>
+            <span>@message</span>
+        </div>
+    }
+
+    <div class="stat-strip">
+        <span class="stat-chip">节点数 <b>@Count</b></span>
+        <span class="stat-chip">key 数 <b>@KeyCount</b></span>
+        <span class="stat-chip">高度 <b>@Height</b></span>
+        <span class="stat-chip">阶 m <b>@order</b></span>
+        <span class="stat-chip">key/节点 <b>@MinKeys~@MaxKeys</b></span>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel-head">
+        <span class="panel-title">树形图</span>
+        <span class="panel-sub">@(pendingSteps is not null ? "回放快照 · 上一步 / 下一步 逐步观察" : "横向：key 升序位置 · 纵向：层深")</span>
+    </div>
+
+    @if (pendingSteps is not null)
+    {
+        <div class="replay-bar">
+            <button type="button" class="btn" @onclick="StepBack" disabled="@(stepIndex == 0)">◀ 上一步</button>
+            <span class="replay-pos">步骤 @(stepIndex + 1) / @pendingSteps.Count</span>
+            <button type="button" class="btn" @onclick="StepFwd" title="最后一步时点击 = 结束回放">下一步 ▶</button>
+            <button type="button" class="btn" @onclick="FinalizeSteps">跳到结尾</button>
+        </div>
+
+        @if (CurrentStep is { } st)
+        {
+            <div class="alert-box @(st.Kind == "warn" ? "is-warn" : "is-info")">
+                <span class="alert-box-ico" aria-hidden="true">!</span>
+                <span>@st.Text</span>
+            </div>
+        }
+    }
+
+    @if (Count == 0)
+    {
+        <div class="tree-empty">EMPTY TREE — 插入一个 key 开始</div>
+    }
+    else
+    {
+        <div class="tree-stage">
+            <svg class="tree-svg" width="@SvgWidth" height="@SvgHeight"
+                 viewBox="0 0 @SvgWidth @SvgHeight" role="img" aria-label="B 树结构图">
+                @foreach (var e in TreeEdges)
+                {
+                    <line class="tree-edge @(e.OnPath ? "is-path" : null)"
+                          x1="@e.X1" y1="@e.Y1" x2="@e.X2" y2="@e.Y2" />
+                }
+                @foreach (var n in TreeNodes)
+                {
+                    <g class="bt-node" @key="n.Key">
+                        @* key 单元格的染色层按圆角矩形裁剪，避免方块溢出节点圆角 *@
+                        <defs>
+                            <clipPath id="btc-@n.Key">
+                                <rect x="@n.X" y="@n.Y" width="@n.W" height="@NodeH" rx="6" />
+                            </clipPath>
+                        </defs>
+                        <rect class="bt-box @(n.Empty ? "is-empty" : null)"
+                              x="@n.X" y="@n.Y" width="@n.W" height="@NodeH" rx="6" />
+                        <g clip-path="url(#btc-@n.Key)">
+                            @for (int i = 0; i < n.Keys.Length; i++)
+                            {
+                                <g class="@n.CellCls[i]">
+                                    <rect class="bt-cell-bg" x="@(n.X + i * KeyW)" y="@n.Y"
+                                          width="@KeyW" height="@NodeH" />
+                                    <text class="bt-key" x="@(n.X + i * KeyW + KeyW / 2)"
+                                          y="@(n.Y + NodeH / 2)">@n.Keys[i]</text>
+                                </g>
+                            }
+                            @if (n.Empty)
+                            {
+                                <g class="bt-cell">
+                                    <text class="bt-key bt-key-empty" x="@(n.X + n.W / 2)"
+                                          y="@(n.Y + NodeH / 2)">∅</text>
+                                </g>
+                            }
+                            @for (int i = 1; i < n.Keys.Length; i++)
+                            {
+                                <line class="bt-sep" x1="@(n.X + i * KeyW)" y1="@n.Y"
+                                      x2="@(n.X + i * KeyW)" y2="@(n.Y + NodeH)" />
+                            }
+                        </g>
+                    </g>
+                }
+            </svg>
+        </div>
+
+        <div class="tree-legend bt-legend">
+            <span><i class="lg-node"></i>普通节点</span>
+            <span><i class="lg-path"></i>比较路径上的 key</span>
+            <span><i class="lg-target"></i>本次插入 / 删除的 key</span>
+            <span><i class="lg-pivot"></i>本步分裂 / 借位 / 合并涉及的 key</span>
+        </div>
+    }
+</div>
+
+<div class="panel">
+    <div class="panel-head">
+        <span class="panel-title">结构与序列</span>
+        <span class="panel-sub">B 树中序遍历 = key 升序 · 叶子恒在同一层</span>
+    </div>
+
+    <div class="out-box @(KeyCount == 0 ? "is-empty" : null)">
+        @(KeyCount == 0 ? "树为空，先插入几个 key 再观察。" : "中序： " + string.Join("  →  ", InOrderKeys(DisplayRoot)))
+    </div>
+
+    @if (LevelLines.Count > 0)
+    {
+        <div class="out-box bt-levels">
+            @foreach (var line in LevelLines)
+            {
+                <div>@line</div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private const int MaxKeysTotal = 63;
+    private const double KeyW = 36;     // 单个 key 单元格宽
+    private const double NodeH = 32;    // 节点高
+    private const double NodeGap = 16;  // 兄弟子树间距
+    private const double RowGap = 88;   // 层间距
+    private const double PadX = 24;
+    private const double PadY = 26;
+
+    private static readonly int[] Orders = { 3, 4, 5 };
+
+    /// <summary>B 树节点：有序 key 列表 + 孩子指针列表（叶子为空），孩子数恒为 key 数 + 1。</summary>
+    private sealed class BNode
+    {
+        public List<int> Keys = new();
+        public List<BNode> Children = new();
+
+        public bool IsLeaf => Children.Count == 0;
+
+        /// <summary>整棵子树深拷贝，用于过程回放快照。</summary>
+        public BNode Clone()
+        {
+            var c = new BNode();
+            c.Keys.AddRange(Keys);
+            foreach (var ch in Children)
+            {
+                c.Children.Add(ch.Clone());
+            }
+
+            return c;
+        }
+    }
+
+    /// <summary>回放快照：一步 = 一段说明文字 + 当时的整棵树 + 高亮信息。</summary>
+    /// <param name="Kind">info 常规 / warn 溢出·分裂·借位·合并 / done 结束。</param>
+    /// <param name="Path">本步要点亮的比较路径 key（青色）。</param>
+    /// <param name="Target">本次插入 / 删除的 key（绿色）。</param>
+    /// <param name="Hot">本步分裂 / 借位 / 合并涉及的 key（橙色）。</param>
+    private sealed record BStep(string Text, string Kind, BNode? Root, List<int> Path, int? Target, List<int> Hot);
+
+    /// <summary>树形图布局：一个节点（左下角坐标 + 宽度 + 每个 key 的 class）。</summary>
+    private sealed record LNode(double X, double Y, double W, int[] Keys, string[] CellCls, bool Empty, string Key);
+
+    /// <summary>树形图布局：一条父子连线。</summary>
+    private sealed record LEdge(double X1, double Y1, double X2, double Y2, bool OnPath);
+
+    private BNode? root;
+    private List<BStep>? pendingSteps;
+    private int stepIndex;
+    private string inputVal = "";
+    private string? message;
+    private bool msgIsError;
+    private List<int> lastPath = new();
+    private int? lastTarget;
+    private int order = 4; // 阶：最多 order 个孩子
+
+    // 布局缓存（同一快照被 TreeNodes / TreeEdges / SvgWidth 多次访问，按根引用 + 步骤号复用）
+    private BNode? cacheRoot;
+    private int cacheStep = -2;
+    private List<LNode>? cachedNodes;
+    private List<LEdge>? cachedEdges;
+    private double cachedWidth;
+    private int cachedDepth;
+
+    private int MaxKeys => order - 1;
+    private int MinKeys => (order + 1) / 2 - 1;
+
+    protected override void OnInitialized()
+    {
+        // 初始演示树（4 阶 = 2-3-4 树），并预置一次「叶子溢出 → 分裂 → 中间 key 上升」的插入（10）：
+        // {50,30,70,20,40,60,80} 建树后根为 [50]、左右叶子各 3 个 key，
+        // 插入 10 时左叶子涨到 4 个 key，正好演示溢出分裂。
+        foreach (var v in new[] { 50, 30, 70, 20, 40, 60, 80 })
+        {
+            InsertRaw(v);
+        }
+
+        pendingSteps = BuildInsertSteps(10);
+        stepIndex = 0;
+    }
+
+    // ---- 展示状态：回放中显示快照，否则显示真实树 ----
+
+    private BNode? DisplayRoot => pendingSteps is not null ? pendingSteps[stepIndex].Root : root;
+
+    private BStep? CurrentStep => pendingSteps is not null ? pendingSteps[stepIndex] : null;
+
+    private List<int> CurrentPath => CurrentStep?.Path ?? lastPath;
+
+    private List<int> CurrentHot => CurrentStep?.Hot ?? new List<int>();
+
+    private int? CurrentTarget => CurrentStep?.Target ?? lastTarget;
+
+    private int Count => NodeCountOf(DisplayRoot);
+
+    private int KeyCount => KeyCountOf(DisplayRoot);
+
+    /// <summary>树高 = 层数（结构递归实测，B 树所有叶子同层）。</summary>
+    private int Height => HeightOf(DisplayRoot);
+
+    private List<string> LevelLines
+    {
+        get
+        {
+            var res = new List<string>();
+            var dr = DisplayRoot;
+            if (dr is null)
+            {
+                return res;
+            }
+
+            var q = new Queue<BNode>();
+            q.Enqueue(dr);
+            int lv = 0;
+            while (q.Count > 0)
+            {
+                int n = q.Count;
+                var parts = new List<string>();
+                for (int i = 0; i < n; i++)
+                {
+                    var x = q.Dequeue();
+                    parts.Add(NodeText(x));
+                    foreach (var c in x.Children)
+                    {
+                        q.Enqueue(c);
+                    }
+                }
+
+                lv++;
+                res.Add($"第 {lv} 层：{string.Join("  ", parts)}");
+            }
+
+            return res;
+        }
+    }
+
+    // ---- 回放控制 ----
+
+    private void StepBack()
+    {
+        if (pendingSteps is not null && stepIndex > 0)
+        {
+            stepIndex--;
+        }
+    }
+
+    private void StepFwd()
+    {
+        if (pendingSteps is null)
+        {
+            return;
+        }
+
+        if (stepIndex < pendingSteps.Count - 1)
+        {
+            stepIndex++;
+        }
+        else
+        {
+            FinalizeSteps(); // 最后一步再点「下一步」= 结束回放
+        }
+    }
+
+    /// <summary>结束回放：采用最终树，保留最后一步的路径/目标作为静态高亮。</summary>
+    private void FinalizeSteps()
+    {
+        if (pendingSteps is null)
+        {
+            return;
+        }
+
+        var last = pendingSteps[^1];
+        lastPath = new List<int>(last.Path);
+        lastTarget = last.Target;
+        pendingSteps = null;
+        stepIndex = 0;
+    }
+
+    // ---- 操作入口 ----
+
+    private void Insert()
+    {
+        FinalizeSteps();
+        ResetMessage();
+
+        if (!TryReadValue(out int v))
+        {
+            return;
+        }
+
+        if (Contains(root, v))
+        {
+            Fail($"key {v} 已存在，B 树的 key 不允许重复。");
+            return;
+        }
+
+        if (KeyCountOf(root) >= MaxKeysTotal)
+        {
+            Fail($"key 数已达上限 {MaxKeysTotal}，先删除一些再试。");
+            return;
+        }
+
+        pendingSteps = BuildInsertSteps(v);
+        stepIndex = 0;
+    }
+
+    private void Remove()
+    {
+        FinalizeSteps();
+        ResetMessage();
+
+        if (!TryReadValue(out int v))
+        {
+            return;
+        }
+
+        if (root is null)
+        {
+            Fail("树为空，先插入 key。");
+            return;
+        }
+
+        // 定位：自上而下在每个节点内二分比较，chain = 根 … 命中节点
+        var chain = new List<BNode>();
+        var cur = root;
+        int keyIdx = -1;
+        while (true)
+        {
+            chain.Add(cur);
+            int i = LowerBound(cur.Keys, v);
+            if (i < cur.Keys.Count && cur.Keys[i] == v)
+            {
+                keyIdx = i;
+                break;
+            }
+
+            if (cur.IsLeaf)
+            {
+                Fail($"key {v} 不在树中。");
+                return;
+            }
+
+            cur = cur.Children[i];
+        }
+
+        var steps = new List<BStep>();
+        int delVal = v;
+        BNode leaf;
+
+        if (cur.IsLeaf)
+        {
+            leaf = cur;
+            var pk = AllPathKeys(chain);
+            steps.Add(new BStep(
+                $"删除 {v}：比较路径 {string.Join(" / ", chain.Select(NodeText))}（青色）直接命中，{v} 就在叶子节点里，可以原地摘除。",
+                "info", root.Clone(), pk, v, new List<int> { v }));
+        }
+        else
+        {
+            // 内部节点：用中序前驱（左子树最大值）顶替，问题转成「从叶子删前驱」
+            var down = cur.Children[keyIdx];
+            chain.Add(down);
+            var p = down;
+            while (!p.IsLeaf)
+            {
+                p = p.Children[^1];
+                chain.Add(p);
+            }
+
+            delVal = p.Keys[^1];
+            var pk = AllPathKeys(chain);
+            steps.Add(new BStep(
+                $"{v} 落在内部节点 {NodeText(cur)} 里，直接摘除会丢掉它的孩子指针。改用中序前驱（左子树最大值）{delVal} 顶替 {v}，问题转成「从叶子删 {delVal}」。",
+                "info", root.Clone(), pk, delVal, new List<int> { v, delVal }));
+
+            cur.Keys[keyIdx] = delVal;
+            leaf = p;
+        }
+
+        var pathKeys = AllPathKeys(chain);
+        leaf.Keys.RemoveAt(LowerBound(leaf.Keys, delVal));
+
+        steps.Add(new BStep(
+            $"从叶子删去 {delVal}：该叶子剩 {NodeText(leaf)}（{leaf.Keys.Count} 个 key，除根外下限 {MinKeys}）。" +
+            (leaf.Keys.Count < MinKeys ? " 低于下限，触发下溢修复。" : " 不低于下限，无需修复。"),
+            leaf.Keys.Count < MinKeys ? "warn" : "info", root.Clone(), pathKeys, delVal, new List<int> { delVal }));
+
+        // 自底向上修复下溢：能借就借，借不到就合并（合并会使父节点也下溢，继续向上）
+        int ci = chain.Count - 1;
+        var node = leaf;
+        while (node != root && node.Keys.Count < MinKeys)
+        {
+            var parent = chain[ci - 1];
+            int idx = IndexOfChild(parent, node);
+            var leftSib = idx > 0 ? parent.Children[idx - 1] : null;
+            var rightSib = idx < parent.Children.Count - 1 ? parent.Children[idx + 1] : null;
+
+            if (leftSib is not null && leftSib.Keys.Count > MinKeys)
+            {
+                // 借左：父分隔 key 下移，兄弟最大 key 上移顶替
+                string before = NodeLabel(node);
+                string sibBefore = NodeLabel(leftSib);
+                int downKey = parent.Keys[idx - 1];
+                int upKey = leftSib.Keys[^1];
+                node.Keys.Insert(0, downKey);
+                parent.Keys[idx - 1] = upKey;
+                leftSib.Keys.RemoveAt(leftSib.Keys.Count - 1);
+                if (!leftSib.IsLeaf)
+                {
+                    node.Children.Insert(0, leftSib.Children[^1]);
+                    leftSib.Children.RemoveAt(leftSib.Children.Count - 1);
+                }
+
+                steps.Add(new BStep(
+                    $"下溢节点 {before}：左兄弟 {sibBefore} 有富余 key（多于下限 {MinKeys}）。父分隔 key {downKey} 下移到本节点首位，兄弟最大 key {upKey} 上移顶替，本节点补齐为 {NodeText(node)} —— 借位不改变树高。",
+                    "warn", root.Clone(), pathKeys, delVal, new List<int> { downKey, upKey }));
+                break;
+            }
+
+            if (rightSib is not null && rightSib.Keys.Count > MinKeys)
+            {
+                // 借右：父分隔 key 下移，兄弟最小 key 上移顶替
+                string before = NodeLabel(node);
+                string sibBefore = NodeLabel(rightSib);
+                int downKey = parent.Keys[idx];
+                int upKey = rightSib.Keys[0];
+                node.Keys.Add(downKey);
+                parent.Keys[idx] = upKey;
+                rightSib.Keys.RemoveAt(0);
+                if (!rightSib.IsLeaf)
+                {
+                    node.Children.Add(rightSib.Children[0]);
+                    rightSib.Children.RemoveAt(0);
+                }
+
+                steps.Add(new BStep(
+                    $"下溢节点 {before}：右兄弟 {sibBefore} 有富余 key。父分隔 key {downKey} 下移到本节点末尾，兄弟最小 key {upKey} 上移顶替，本节点补齐为 {NodeText(node)} —— 借位不改变树高。",
+                    "warn", root.Clone(), pathKeys, delVal, new List<int> { downKey, upKey }));
+                break;
+            }
+
+            // 兄弟都只有下限 ⇒ 合并：父分隔 key 一起下移，与一个兄弟合成一个节点
+            if (leftSib is not null)
+            {
+                string before = NodeLabel(node);
+                string sibBefore = NodeLabel(leftSib);
+                int downKey = parent.Keys[idx - 1];
+                leftSib.Keys.Add(downKey);
+                leftSib.Keys.AddRange(node.Keys);
+                if (!node.IsLeaf)
+                {
+                    leftSib.Children.AddRange(node.Children);
+                }
+
+                parent.Keys.RemoveAt(idx - 1);
+                parent.Children.RemoveAt(idx);
+
+                steps.Add(new BStep(
+                    $"下溢节点 {before} 与左兄弟 {sibBefore} 都只有下限 {MinKeys} 个 key，借不到 → 合并：父分隔 key {downKey} 下移并合成 {NodeText(leftSib)}；父节点变为 {NodeText(parent)}，少一个 key 与孩子指针，可能随之下溢。",
+                    "warn", root.Clone(), pathKeys, delVal, new List<int>(leftSib.Keys)));
+            }
+            else
+            {
+                string before = NodeLabel(node);
+                string sibBefore = NodeLabel(rightSib!);
+                int downKey = parent.Keys[idx];
+                node.Keys.Add(downKey);
+                node.Keys.AddRange(rightSib!.Keys);
+                if (!node.IsLeaf)
+                {
+                    node.Children.AddRange(rightSib.Children);
+                }
+
+                parent.Keys.RemoveAt(idx);
+                parent.Children.RemoveAt(idx + 1);
+
+                steps.Add(new BStep(
+                    $"下溢节点 {before} 与右兄弟 {sibBefore} 都只有下限 {MinKeys} 个 key，借不到 → 合并：父分隔 key {downKey} 下移并合成 {NodeText(node)}；父节点变为 {NodeText(parent)}，少一个 key 与孩子指针，可能随之下溢。",
+                    "warn", root.Clone(), pathKeys, delVal, new List<int>(node.Keys)));
+            }
+
+            node = parent;
+            ci--;
+        }
+
+        // 根的特殊性：根可以只有 1 个 key，被掏空时树高 −1
+        if (root is not null && root.Keys.Count == 0)
+        {
+            if (root.IsLeaf)
+            {
+                root = null;
+                steps.Add(new BStep("根节点的最后一个 key 也被删掉：整棵树为空。",
+                    "info", null, pathKeys, delVal, new List<int>()));
+            }
+            else
+            {
+                var nr = root.Children[0];
+                root = nr;
+                steps.Add(new BStep(
+                    $"根节点已没有 key：它唯一的孩子 {NodeText(nr)} 接替成为新根，树高 −1（B 树只从根收缩）。",
+                    "info", root.Clone(), pathKeys, delVal, new List<int>()));
+            }
+        }
+
+        steps.Add(new BStep(
+            root is null
+                ? "删除完成：树已清空。"
+                : $"删除完成：共 {KeyCountOf(root)} 个 key、{NodeCountOf(root)} 个节点，树高 {HeightOf(root)}，所有叶子仍在同一层。",
+            "done", root?.Clone(), pathKeys, delVal, new List<int>()));
+
+        pendingSteps = steps;
+        stepIndex = 0;
+    }
+
+    private void SetOrder(int m)
+    {
+        if (order == m)
+        {
+            return;
+        }
+
+        FinalizeSteps();
+        ResetMessage();
+
+        var keys = new List<int>();
+        InOrderKeys(root, keys);
+
+        // 重建后旧的高亮（上一次操作的路径 / 目标）已无意义，一并清掉
+        lastPath.Clear();
+        lastTarget = null;
+
+        order = m;
+        root = null;
+        foreach (var k in keys)
+        {
+            InsertRaw(k);
+        }
+
+        Succeed($"已切换为 {m} 阶（每节点 {MinKeys}~{MaxKeys} 个 key），按原有 {keys.Count} 个 key 重建。");
+    }
+
+    private void BuildRandom()
+    {
+        FinalizeSteps();
+        ResetMessage();
+
+        root = null;
+        lastPath.Clear();
+        lastTarget = null;
+
+        int want = Random.Shared.Next(9, 16); // 9~15 个 key
+        int guard = 0;
+        while (KeyCountOf(root) < want && guard++ < 800)
+        {
+            int v = Random.Shared.Next(-99, 100);
+            if (!Contains(root, v))
+            {
+                InsertRaw(v);
+            }
+        }
+
+        Succeed($"随机生成 {KeyCountOf(root)} 个 key（范围 -99~99），{order} 阶 B 树自动保持平衡。");
+    }
+
+    private void ClearAll()
+    {
+        FinalizeSteps();
+        root = null;
+        lastPath.Clear();
+        lastTarget = null;
+        Succeed("已清空。");
+    }
+
+    // ---- 核心：插入（定位 → 挂入 → 自底向上分裂）----
+
+    private List<BStep> BuildInsertSteps(int v)
+    {
+        var steps = new List<BStep>();
+        InsertCore(v, steps);
+        return steps;
+    }
+
+    /// <summary>静默插入（不生成回放步骤），用于建基础树 / 随机建树 / 切阶重建。</summary>
+    private void InsertRaw(int v) => InsertCore(v, null);
+
+    private void InsertCore(int v, List<BStep>? steps)
+    {
+        if (root is null)
+        {
+            root = new BNode();
+            root.Keys.Add(v);
+            if (steps is not null)
+            {
+                steps.Add(new BStep($"树为空：新建根节点 [{v}]，它同时就是叶子，树高 1。",
+                    "info", root.Clone(), new List<int> { v }, v, new List<int> { v }));
+                steps.Add(new BStep("插入完成：1 个 key、1 个节点。",
+                    "done", root.Clone(), new List<int> { v }, v, new List<int>()));
+            }
+
+            return;
+        }
+
+        // 1) 定位：自上而下选分支到叶子
+        var chain = new List<BNode>();
+        var cur = root;
+        while (true)
+        {
+            chain.Add(cur);
+            if (cur.IsLeaf)
+            {
+                break;
+            }
+
+            cur = cur.Children[ChildIndex(cur, v)];
+        }
+
+        var leaf = cur;
+        var pathKeys = AllPathKeys(chain);
+
+        if (steps is not null)
+        {
+            steps.Add(new BStep(
+                $"插入 {v}：从根开始，在每个节点内按 key 顺序比较并选择分支，路径 {string.Join(" / ", chain.Select(NodeText))}（青色），{v} 应落入这个叶子节点。",
+                "info", root.Clone(), pathKeys, v, new List<int>()));
+        }
+
+        // 2) 挂入叶子（保持有序）
+        leaf.Keys.Insert(LowerBound(leaf.Keys, v), v);
+
+        if (steps is not null)
+        {
+            steps.Add(new BStep(
+                $"把 {v} 插入叶子 {NodeText(leaf)}：现在 {leaf.Keys.Count} 个 key（{order} 阶上限 {MaxKeys}）" +
+                (leaf.Keys.Count <= MaxKeys ? "，未溢出，插入结束。" : "，超过上限，必须分裂这个节点。"),
+                "info", root.Clone(), pathKeys, v, new List<int> { v }));
+        }
+
+        // 3) 自底向上分裂：中间 key 上移，左右两半各自成节点
+        int idx = chain.Count - 1;
+        var node = leaf;
+
+        while (node.Keys.Count > MaxKeys)
+        {
+            int t = node.Keys.Count;
+            int mid = t / 2;
+            int upKey = node.Keys[mid];
+            string before = NodeText(node);
+
+            var right = new BNode();
+            right.Keys.AddRange(node.Keys.GetRange(mid + 1, t - mid - 1));
+            if (!node.IsLeaf)
+            {
+                int cnt = node.Children.Count - mid - 1;
+                right.Children.AddRange(node.Children.GetRange(mid + 1, cnt));
+                node.Children.RemoveRange(mid + 1, cnt);
+            }
+
+            node.Keys.RemoveRange(mid, t - mid);
+
+            if (steps is not null)
+            {
+                steps.Add(new BStep(
+                    $"节点 {before} 溢出（{t} 个 key > 上限 {MaxKeys}）：取正中间的 key {upKey} 作为分裂点，左半 {NodeText(node)}、右半 {NodeText(right)} 各自成为独立节点。",
+                    "warn", root.Clone(), pathKeys, v, new List<int> { upKey }));
+            }
+
+            if (idx == 0)
+            {
+                // 分裂的是根：中间 key 成为新的根，树高 +1
+                var newRoot = new BNode();
+                newRoot.Keys.Add(upKey);
+                newRoot.Children.Add(node);
+                newRoot.Children.Add(right);
+                root = newRoot;
+
+                if (steps is not null)
+                {
+                    steps.Add(new BStep(
+                        $"分裂的正是根节点：{upKey} 升为新的根，{NodeText(node)} 与 {NodeText(right)} 成为它的两个孩子，所有叶子仍在同一层，树高 +1。",
+                        "warn", root.Clone(), pathKeys, v, new List<int> { upKey }));
+                }
+
+                break;
+            }
+
+            var parent = chain[idx - 1];
+            int pos = IndexOfChild(parent, node);
+            parent.Keys.Insert(pos, upKey);
+            parent.Children.Insert(pos + 1, right);
+
+            if (steps is not null)
+            {
+                steps.Add(new BStep(
+                    $"{upKey} 上移插入父节点，父节点变为 {NodeText(parent)}（第 {pos + 1} 个 key 位），右半 {NodeText(right)} 成为父的第 {pos + 2} 个孩子。",
+                    "warn", root.Clone(), pathKeys, v, new List<int> { upKey }));
+            }
+
+            node = parent; // 父节点可能也溢出，继续向上
+            idx--;
+        }
+
+        if (steps is not null)
+        {
+            steps.Add(new BStep(
+                $"插入完成：共 {KeyCountOf(root)} 个 key、{NodeCountOf(root)} 个节点，树高 {HeightOf(root)}。",
+                "done", root.Clone(), pathKeys, v, new List<int>()));
+        }
+    }
+
+    // ---- B 树基础运算 ----
+
+    /// <summary>节点内有序 key 的二分下界：第一个 ≥ v 的下标（也即应走的子指针下标）。</summary>
+    private static int LowerBound(List<int> keys, int v)
+    {
+        int lo = 0, hi = keys.Count;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (keys[mid] < v)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return lo;
+    }
+
+    /// <summary>应下探的子指针下标：比 v 小的 key 个数。</summary>
+    private static int ChildIndex(BNode n, int v)
+    {
+        int i = 0;
+        while (i < n.Keys.Count && v > n.Keys[i])
+        {
+            i++;
+        }
+
+        return i;
+    }
+
+    private static int IndexOfChild(BNode p, BNode c)
+    {
+        for (int i = 0; i < p.Children.Count; i++)
+        {
+            if (ReferenceEquals(p.Children[i], c))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>路径上所有节点的 key 汇总（青色高亮范围）。</summary>
+    private static List<int> AllPathKeys(List<BNode> chain)
+    {
+        var r = new List<int>();
+        foreach (var n in chain)
+        {
+            r.AddRange(n.Keys);
+        }
+
+        return r;
+    }
+
+    private static bool Contains(BNode? n, int v)
+    {
+        while (n is not null)
+        {
+            int i = LowerBound(n.Keys, v);
+            if (i < n.Keys.Count && n.Keys[i] == v)
+            {
+                return true;
+            }
+
+            if (n.IsLeaf)
+            {
+                return false;
+            }
+
+            n = n.Children[i];
+        }
+
+        return false;
+    }
+
+    private static int HeightOf(BNode? n)
+    {
+        if (n is null)
+        {
+            return 0;
+        }
+
+        int max = 0;
+        foreach (var c in n.Children)
+        {
+            max = Math.Max(max, HeightOf(c));
+        }
+
+        return max + 1;
+    }
+
+    private static int NodeCountOf(BNode? n)
+    {
+        if (n is null)
+        {
+            return 0;
+        }
+
+        int c = 1;
+        foreach (var ch in n.Children)
+        {
+            c += NodeCountOf(ch);
+        }
+
+        return c;
+    }
+
+    private static int KeyCountOf(BNode? n)
+    {
+        if (n is null)
+        {
+            return 0;
+        }
+
+        int c = n.Keys.Count;
+        foreach (var ch in n.Children)
+        {
+            c += KeyCountOf(ch);
+        }
+
+        return c;
+    }
+
+    private static List<int> InOrderKeys(BNode? n)
+    {
+        var r = new List<int>();
+        InOrderKeys(n, r);
+        return r;
+    }
+
+    private static void InOrderKeys(BNode? n, List<int> r)
+    {
+        if (n is null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < n.Keys.Count; i++)
+        {
+            if (i < n.Children.Count)
+            {
+                InOrderKeys(n.Children[i], r);
+            }
+
+            r.Add(n.Keys[i]);
+        }
+
+        if (n.Children.Count > n.Keys.Count)
+        {
+            InOrderKeys(n.Children[^1], r);
+        }
+    }
+
+    private static string NodeText(BNode n) => "[" + string.Join(",", n.Keys) + "]";
+
+    /// <summary>步骤文字里的节点称呼：空节点写「空节点」，比 [] 更易读。</summary>
+    private static string NodeLabel(BNode n) => n.Keys.Count == 0 ? "空节点" : NodeText(n);
+
+    // ---- 树形图布局（子树宽度自底向上计算，节点盒居中于孩子跨度）----
+
+    private static double NodeWidth(BNode n) => Math.Max(KeyW, n.Keys.Count * KeyW);
+
+    private static double Measure(BNode n, Dictionary<BNode, double> memo)
+    {
+        if (memo.TryGetValue(n, out var cached))
+        {
+            return cached;
+        }
+
+        double own = NodeWidth(n);
+        double w = own;
+        if (!n.IsLeaf)
+        {
+            double span = 0;
+            foreach (var c in n.Children)
+            {
+                span += Measure(c, memo) + NodeGap;
+            }
+
+            span -= NodeGap;
+            w = Math.Max(own, span);
+        }
+
+        memo[n] = w;
+        return w;
+    }
+
+    /// <summary>按「根引用 + 步骤号」缓存布局，避免一次渲染里重复计算三遍。</summary>
+    private void EnsureLayout()
+    {
+        var dr = DisplayRoot;
+        int si = pendingSteps is null ? -1 : stepIndex;
+        if (cachedNodes is not null && ReferenceEquals(cacheRoot, dr) && cacheStep == si)
+        {
+            return;
+        }
+
+        cacheRoot = dr;
+        cacheStep = si;
+        cachedNodes = new List<LNode>();
+        cachedEdges = new List<LEdge>();
+        cachedWidth = 0;
+        cachedDepth = 0;
+
+        if (dr is null)
+        {
+            return;
+        }
+
+        var widths = new Dictionary<BNode, double>();
+        Measure(dr, widths);
+
+        var pathSet = new HashSet<int>(CurrentPath);
+        var hotSet = new HashSet<int>(CurrentHot);
+        int? target = CurrentTarget;
+
+        var pos = new Dictionary<BNode, (double X, double Y, double W)>();
+        var nodes = cachedNodes;
+        int seq = 0;
+
+        void Walk(BNode n, double left, int depth)
+        {
+            double w = widths[n];
+            double own = NodeWidth(n);
+            double nx = left + (w - own) / 2;
+            double ny = PadY + depth * RowGap;
+            var keys = n.Keys.ToArray();
+            var cls = new string[keys.Length];
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string c = "bt-cell";
+                if (pathSet.Contains(keys[i]))
+                {
+                    c += " is-path";
+                }
+
+                if (target == keys[i])
+                {
+                    c += " is-target";
+                }
+
+                if (hotSet.Contains(keys[i]))
+                {
+                    c += " is-hot";
+                }
+
+                cls[i] = c;
+            }
+
+            pos[n] = (nx, ny, own);
+            nodes.Add(new LNode(nx, ny, own, keys, cls, keys.Length == 0, "n" + seq++));
+            cachedDepth = Math.Max(cachedDepth, depth);
+
+            if (!n.IsLeaf)
+            {
+                double span = 0;
+                foreach (var c in n.Children)
+                {
+                    span += widths[c] + NodeGap;
+                }
+
+                span -= NodeGap;
+
+                double cx = left + (w - span) / 2;
+                foreach (var c in n.Children)
+                {
+                    Walk(c, cx, depth + 1);
+                    cx += widths[c] + NodeGap;
+                }
+            }
+        }
+
+        Walk(dr, PadX, 0);
+        cachedWidth = widths[dr];
+
+        bool OnPath(BNode n) => n.Keys.Any(pathSet.Contains);
+
+        void Link(BNode n)
+        {
+            if (pos.TryGetValue(n, out var p))
+            {
+                foreach (var c in n.Children)
+                {
+                    if (pos.TryGetValue(c, out var cp))
+                    {
+                        double sx = Math.Clamp(cp.X + cp.W / 2, p.X + 6, p.X + p.W - 6);
+                        cachedEdges!.Add(new LEdge(sx, p.Y + NodeH, cp.X + cp.W / 2, cp.Y,
+                            OnPath(n) && OnPath(c)));
+                    }
+                }
+            }
+
+            foreach (var c in n.Children)
+            {
+                Link(c);
+            }
+        }
+
+        Link(dr);
+    }
+
+    private List<LNode> TreeNodes
+    {
+        get
+        {
+            EnsureLayout();
+            return cachedNodes!;
+        }
+    }
+
+    private List<LEdge> TreeEdges
+    {
+        get
+        {
+            EnsureLayout();
+            return cachedEdges!;
+        }
+    }
+
+    private int SvgWidth
+    {
+        get
+        {
+            EnsureLayout();
+            return cachedWidth <= 0 ? 100 : (int)Math.Ceiling(cachedWidth + PadX * 2);
+        }
+    }
+
+    private int SvgHeight
+    {
+        get
+        {
+            EnsureLayout();
+            return cachedWidth <= 0 ? 100 : (int)Math.Ceiling(PadY * 2 + cachedDepth * RowGap + NodeH);
+        }
+    }
+
+    // ---- 辅助 ----
+
+    private bool TryReadValue(out int v)
+    {
+        v = 0;
+        var s = inputVal?.Trim();
+
+        if (string.IsNullOrEmpty(s))
+        {
+            Fail("请先输入 key。");
+            return false;
+        }
+
+        if (!int.TryParse(s, out v) || v < -999 || v > 999)
+        {
+            Fail("请输入 -999 ~ 999 之间的整数（单格宽度有限）。");
+            return false;
+        }
+
+        return true;
+    }
+
+    private void Fail(string m)
+    {
+        message = m;
+        msgIsError = true;
+    }
+
+    private void Succeed(string m)
+    {
+        message = m;
+        msgIsError = false;
+    }
+
+    private void ResetMessage() => message = null;
+}
