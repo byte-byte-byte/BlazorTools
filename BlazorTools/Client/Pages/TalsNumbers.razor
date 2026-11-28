@@ -1,0 +1,208 @@
+@page "/talsnumbers"
+@using BlazorTools.Client.Utils
+@inject IJSRuntime JS
+
+<PageTitle>文本数字转汉语 · BlazorTools</PageTitle>
+
+<h3>文本数字转汉语</h3>
+
+<p class="page-note">
+    把一段文本里的阿拉伯数字读成汉语口语：整数按 <code>万 / 亿</code> 四级进位，小数<b>逐位</b>读「点」，
+    负数前置「负」，百分号读「百分之」，并把 <code>+ - * / =</code> 读成加、减、乘、除、等于。
+    支持千分位与前导零编号，全部在本地计算。
+</p>
+
+<div class="panel form-panel">
+    <div class="panel-head">
+        <span class="panel-title">原文</span>
+        <span class="panel-sub">输入即转，无需点按钮</span>
+    </div>
+
+    <textarea class="v-src"
+              placeholder="例如：金秋时节，月饼销量12345.67盒"
+              @bind="text" @bind:event="oninput"></textarea>
+
+    <div class="chip-row">
+        <span class="chip-row-label">示例</span>
+        @foreach (var d in Demos)
+        {
+            <button type="button" class="chip-btn" title="@d.Text"
+                    @onclick="() => UseDemo(d.Text)">@d.Name</button>
+        }
+    </div>
+
+    <div class="chip-row">
+        <span class="chip-row-label">口径</span>
+        <button type="button" class="chip-btn @(liang ? "is-on" : null)"
+                title="2000 读作「两千」"
+                @onclick='() => SetLiang(true)'>两千</button>
+        <button type="button" class="chip-btn @(liang ? null : "is-on")"
+                title="2000 读作「二千」"
+                @onclick='() => SetLiang(false)'>二千</button>
+        <span class="chip-hint">位值 2 的读法</span>
+        <button type="button" class="chip-btn @(symbols ? "is-on" : null)"
+                title="1+1 读作 一加一"
+                @onclick='() => SetSymbols(true)'>符号读中文</button>
+        <button type="button" class="chip-btn @(symbols ? null : "is-on")"
+                title="保留 + - * / = 原样"
+                @onclick='() => SetSymbols(false)'>保留符号</button>
+    </div>
+
+    <div class="btn-row">
+        <button type="button" class="btn" @onclick="Clear">清空</button>
+    </div>
+
+    <div class="stat-strip">
+        <span class="stat-chip">改写 <b>@marks.Count</b> 处</span>
+        <span class="stat-chip">数字 <b>@numberCount</b> 个</span>
+        <span class="stat-chip">原文 <b>@Len(text)</b> 字符</span>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="panel-head">
+        <span class="panel-title">汉语口语</span>
+        <span class="panel-sub">@(result.Length == 0 ? "等待输入" : "逐处替换后的全文")</span>
+        <span class="panel-tools">
+            <button type="button" class="copy-btn" title="复制结果" aria-label="复制结果"
+                    @onclick='async () => await Copy(result)'>@(copied ? "✓" : "⧉")</button>
+        </span>
+    </div>
+    <div class="out-box is-lg @(result.Length == 0 ? "is-empty" : null)">@(result.Length == 0 ? "这里显示汉语读法…" : result)</div>
+</div>
+
+@if (marks.Count > 0)
+{
+    <div class="panel">
+        <div class="panel-head">
+            <span class="panel-title">逐处对照</span>
+            <span class="panel-sub">@(marks.Count > ShowMax ? $"共 {marks.Count} 处，仅列前 {ShowMax} 处" : "原文 → 读法")</span>
+        </div>
+        <div class="kv-list">
+            @foreach (var m in marks.Take(ShowMax))
+            {
+                <div class="kv-item">
+                    <span class="kv-k">@m.Kind</span>
+                    <span class="kv-v">@m.Raw <span class="v-arrow">→</span> @m.Spoken</span>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+<div class="panel">
+    <div class="panel-head">
+        <span class="panel-title">读法规则</span>
+        <span class="panel-sub">本工具的转换口径</span>
+    </div>
+    <div class="kv-list">
+        @foreach (var r in RuleRows)
+        {
+            <div class="kv-item">
+                <span class="kv-k">@r.K</span>
+                <span class="kv-v">@r.V</span>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private string result = "";
+    private bool copied = false;
+
+    private bool liang = true;      // 位值 2 读「两」：两千 / 两万 / 两亿
+    private bool symbols = true;    // + - * / = 读成中文
+
+    private IReadOnlyList<NumberMark> marks = Array.Empty<NumberMark>();
+    private int numberCount;
+
+    private const int ShowMax = 40;
+
+    private string _text = "";
+
+    private string text
+    {
+        get => _text;
+        set
+        {
+            _text = value;
+            Convert();
+        }
+    }
+
+    private sealed record Demo(string Name, string Text);
+
+    private sealed record RuleRow(string K, string V);
+
+    private static readonly Demo[] Demos =
+    {
+        new("月饼销量", "金秋时节，月饼销量12345.67盒"),
+        new("GDP增速", "今年GDP增速7.6%"),
+        new("花了多少", "去商店买东西，花了12.5元"),
+        new("营收同比", "今天营收-123.4元，同比昨天增长-8%"),
+        new("算式", "小明说1+1=2"),
+        new("编号与千分位", "订单号00712，总额1,234,567元"),
+    };
+
+    private static readonly RuleRow[] RuleRows =
+    {
+        new("整数", "每 4 位进一级：个 / 万 / 亿 / 万亿，如 12345 → 一万两千三百四十五"),
+        new("小数", "「点」后逐位读，如 12345.67 → 一万两千三百四十五点六七"),
+        new("负数", "前置「负」，如 -123.4 → 负一百二十三点四"),
+        new("百分数", "读「百分之」，如 7.6% → 百分之七点六；-8% → 负百分之八"),
+        new("运算符", "+ - * / = → 加 减 乘 除 等于，如 1+1=2 → 一加一等于二"),
+        new("千分位", "逗号只作分隔，如 1,234,567 → 一百二十三万四千五百六十七"),
+        new("编号", "前导零逐位读，如 007 → 零零七、00712 → 零零七一二"),
+        new("零的省略", "跨级空位只读一个「零」，如 100500 → 十万零五百"),
+        new("位值 2", "「两千 / 二千」可切；百位固定读二百，十位与个位读二"),
+        new("不处理", "日期、型号一类写法建议切到「保留符号」，免得 2026-11-28 被读成减号"),
+    };
+
+    private static int Len(string? s) => s?.Length ?? 0;
+
+    private void UseDemo(string value) => text = value;
+
+    private void SetLiang(bool value)
+    {
+        liang = value;
+        Convert();
+    }
+
+    private void SetSymbols(bool value)
+    {
+        symbols = value;
+        Convert();
+    }
+
+    private void Clear()
+    {
+        text = "";
+        result = "";
+        marks = Array.Empty<NumberMark>();
+        numberCount = 0;
+        copied = false;
+    }
+
+    private void Convert()
+    {
+        copied = false;
+
+        var reading = ChineseNumberReader.ReadText(_text, liang, symbols);
+        result = reading.Text;
+        marks = reading.Marks;
+        numberCount = reading.NumberCount;
+    }
+
+    private async Task Copy(string value)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", value ?? "");
+            copied = true;
+        }
+        catch
+        {
+            copied = false;
+        }
+    }
+}
