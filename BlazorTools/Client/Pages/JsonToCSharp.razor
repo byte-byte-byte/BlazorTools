@@ -1,0 +1,292 @@
+@page "/jsontocsharp"
+@using BlazorTools.Client.Utils
+@inject IJSRuntime JS
+
+<PageTitle>JSON 转 C# 类 · BlazorTools</PageTitle>
+
+<h3>JSON 转 C# 类</h3>
+
+<p class="page-note">
+    贴入一段 JSON，生成可直接粘进项目的 C# 类：嵌套对象建类、对象数组建元素类 + 集合、
+    整数按 <code>int / long</code> 自动收缩、带小数点的按 <code>double</code>。
+    样本里为 <code>null</code>（或对象数组里个别元素缺该字段）的成员按可空处理，
+    key 与成员名不一致处用 <code>[JsonPropertyName]</code> 保住原名。全部在本地完成，不上传。
+</p>
+
+<div class="panel form-panel">
+    <div class="panel-head">
+        <span class="panel-title">JSON 输入</span>
+        <span class="panel-sub">输入即生成，无需点按钮</span>
+    </div>
+
+    <textarea class="v-json-src"
+              spellcheck="false"
+              placeholder='例如 {"id":1,"name":"BlazorTools","owner":{"name":"Halo"},"tags":["json","cs"]}'
+              @bind="text" @bind:event="oninput"></textarea>
+
+    <div class="form-grid v-opt-grid">
+        <div class="field">
+            <label for="j2c-root">根类名</label>
+            <input id="j2c-root" class="form-control" type="text"
+                   autocomplete="off" spellcheck="false"
+                   placeholder="Root"
+                   @bind="rootName" @bind:event="oninput" />
+        </div>
+        <div class="field">
+            <label for="j2c-ns">命名空间</label>
+            <input id="j2c-ns" class="form-control" type="text"
+                   autocomplete="off" spellcheck="false"
+                   placeholder="留空则不生成 namespace 块"
+                   @bind="namespaceName" @bind:event="oninput" />
+        </div>
+    </div>
+
+    <div class="chip-row">
+        <span class="chip-row-label">成员</span>
+        <button type="button" class="chip-btn @(useFields ? null : "is-on")"
+                title="生成 public T Name { get; set; }"
+                @onclick='() => SetFields(false)'>属性</button>
+        <button type="button" class="chip-btn @(useFields ? "is-on" : null)"
+                title="生成 public T Name;"
+                @onclick='() => SetFields(true)'>字段</button>
+        <span class="chip-hint">带 get / set 的属性，还是裸字段</span>
+    </div>
+
+    <div class="chip-row">
+        <span class="chip-row-label">集合</span>
+        <button type="button" class="chip-btn @(useArray ? null : "is-on")"
+                title="数组字段用 List&lt;T&gt;"
+                @onclick='() => SetArray(false)'>List</button>
+        <button type="button" class="chip-btn @(useArray ? "is-on" : null)"
+                title="数组字段用 T[]"
+                @onclick='() => SetArray(true)'>数组</button>
+        <span class="chip-hint">List 便于追加，数组更轻</span>
+    </div>
+
+    <div class="chip-row">
+        <span class="chip-row-label">标注</span>
+        <button type="button" class="chip-btn @(nameStyle == JsonNameStyle.WhenDifferent ? "is-on" : null)"
+                title="仅当成员名与 JSON key 不一致时才加 [JsonPropertyName]"
+                @onclick='() => SetNameStyle(JsonNameStyle.WhenDifferent)'>按需</button>
+        <button type="button" class="chip-btn @(nameStyle == JsonNameStyle.Always ? "is-on" : null)"
+                title="每个成员都加 [JsonPropertyName]"
+                @onclick='() => SetNameStyle(JsonNameStyle.Always)'>全部</button>
+        <button type="button" class="chip-btn @(nameStyle == JsonNameStyle.Never ? "is-on" : null)"
+                title="不加标注，靠属性名同名映射"
+                @onclick='() => SetNameStyle(JsonNameStyle.Never)'>不标注</button>
+        <span class="chip-hint">JsonPropertyName 的密度</span>
+    </div>
+
+    <div class="chip-row">
+        <span class="chip-row-label">可空</span>
+        <button type="button" class="chip-btn @(nullableRefs ? "is-on" : null)"
+                title="引用类型一律加 ?，适合开启了可空上下文的项目"
+                @onclick='() => SetNullable(true)'>加 ?</button>
+        <button type="button" class="chip-btn @(nullableRefs ? null : "is-on")"
+                title="不加 ?，适合关闭了可空上下文的老项目"
+                @onclick='() => SetNullable(false)'>不加 ?</button>
+        <span class="chip-hint">值类型仅在样本出现 null 时加 ?</span>
+    </div>
+
+    <div class="btn-row">
+        <button type="button" class="btn" @onclick="Demo">填入示例</button>
+        <button type="button" class="btn" @onclick="Clear">清空</button>
+    </div>
+
+    <div class="stat-strip">
+        <span class="stat-chip">类 <b>@(result?.ClassCount ?? 0)</b> 个</span>
+        <span class="stat-chip">属性 <b>@(result?.PropertyCount ?? 0)</b> 个</span>
+        <span class="stat-chip">JSON <b>@Len(text)</b> 字符</span>
+    </div>
+</div>
+
+@if (result is not null && result.Error is not null)
+{
+    <div class="alert-box">
+        <span class="alert-box-ico" aria-hidden="true">!</span>
+        <span>@result.Error</span>
+    </div>
+}
+else if (result is not null)
+{
+    <div class="panel">
+        <div class="panel-head">
+            <span class="panel-title">C# 类</span>
+            <span class="panel-sub">@result.ClassCount 个类 / @result.PropertyCount 个属性</span>
+            <span class="panel-tools">
+                <button type="button" class="copy-btn v-tool" title="复制代码" aria-label="复制代码"
+                        @onclick='async () => await Copy(Code)'>@(copied ? "✓" : "⧉")</button>
+                <a class="copy-btn v-tool v-tool-wide" href="@DownloadHref" download="@FileName"
+                   title="下载 @FileName">⤓ .cs</a>
+            </span>
+        </div>
+
+        <pre class="out-box v-cs">@Code</pre>
+    </div>
+
+    @if (result.Warnings.Count > 0)
+    {
+        <div class="alert-box is-info v-note">
+            <span class="alert-box-ico" aria-hidden="true">i</span>
+            <span class="v-note-body">
+                @foreach (var w in result.Warnings)
+                {
+                    <span>@w</span>
+                }
+            </span>
+        </div>
+    }
+}
+
+@code {
+    private CSharpGenResult? result;
+    private bool copied = false;
+
+    private string _text = "";
+    private string _rootName = "Root";
+    private string _namespace = "";
+
+    private bool useFields = false;
+    private bool useArray = false;
+    private JsonNameStyle nameStyle = JsonNameStyle.WhenDifferent;
+    private bool nullableRefs = true;
+
+    private static readonly string DemoJson = """
+        {
+          "id": 1024,
+          "name": "BlazorTools",
+          "private": false,
+          "score": 98.5,
+          "owner": { "name": "Halo", "email": null },
+          "tags": ["json", "csharp"],
+          "items": [
+            { "sku": "A-1", "qty": 2, "price": 19.9 },
+            { "sku": "B-2", "qty": 1, "price": 5.0, "note": "加急" }
+          ]
+        }
+        """;
+
+    private string text
+    {
+        get => _text;
+        set
+        {
+            _text = value;
+            Regenerate();
+        }
+    }
+
+    private string rootName
+    {
+        get => _rootName;
+        set
+        {
+            _rootName = value;
+            Regenerate();
+        }
+    }
+
+    private string namespaceName
+    {
+        get => _namespace;
+        set
+        {
+            _namespace = value;
+            Regenerate();
+        }
+    }
+
+    private string Code => result?.Code ?? "";
+
+    private string DownloadHref => Code.Length == 0
+        ? ""
+        : "data:text/plain;charset=utf-8," + Uri.EscapeDataString(Code);
+
+    private string FileName
+    {
+        get
+        {
+            var name = (_rootName ?? "").Trim();
+            if (name.Length == 0)
+            {
+                name = "Root";
+            }
+            foreach (var bad in Path.GetInvalidFileNameChars())
+            {
+                name = name.Replace(bad, '_');
+            }
+            return name + ".cs";
+        }
+    }
+
+    private static int Len(string? s) => s?.Length ?? 0;
+
+    private void SetFields(bool value)
+    {
+        useFields = value;
+        Regenerate();
+    }
+
+    private void SetArray(bool value)
+    {
+        useArray = value;
+        Regenerate();
+    }
+
+    private void SetNameStyle(JsonNameStyle value)
+    {
+        nameStyle = value;
+        Regenerate();
+    }
+
+    private void SetNullable(bool value)
+    {
+        nullableRefs = value;
+        Regenerate();
+    }
+
+    private void Demo()
+    {
+        _text = DemoJson;
+        Regenerate();
+    }
+
+    private void Clear()
+    {
+        _text = "";
+        result = null;
+        copied = false;
+    }
+
+    private void Regenerate()
+    {
+        copied = false;
+
+        if (string.IsNullOrWhiteSpace(_text))
+        {
+            result = null;
+            return;
+        }
+
+        result = JsonToCSharpGenerator.Generate(_text, new CSharpGenOptions(
+            RootName: _rootName,
+            Namespace: _namespace,
+            UseFields: useFields,
+            UseArrayType: useArray,
+            NameStyle: nameStyle,
+            NullableRefs: nullableRefs));
+    }
+
+    private async Task Copy(string value)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", value ?? "");
+            copied = true;
+        }
+        catch
+        {
+            copied = false;
+        }
+    }
+}

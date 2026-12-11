@@ -1,0 +1,42 @@
+/* ==========================================================================
+   JSON 转 C# 类 · 页面专属样式（CSS 隔离，作用域仅限本组件）
+   —— 通用骨架在 wwwroot/css/theme.css 的「8.5 / 8.6 通用控件」段。
+   ========================================================================== */
+
+/* 嵌套对象 + 数组的 JSON 通常十几行，太矮看不出结构 */
+.v-json-src { min-height: 260px; }
+
+/* 根类名 / 命名空间两栏，和上方源码之间留一点呼吸 */
+.v-opt-grid { margin-top: 1rem; }
+
+/* 生成的代码要保住缩进：.out-box 默认 break-all 会把长行折断得很难读 */
+.v-cs {
+    white-space: pre-wrap;
+    word-break: normal;
+    overflow-wrap: break-word;
+    tab-size: 4;
+}
+
+/* 面板右上角的工具按钮：.copy-btn 默认是绝对定位的方块，
+   这里回到流式排列，两个按钮才能并排对齐（复制 + 下载） */
+.v-tool {
+    position: static;
+    text-decoration: none;
+}
+
+/* 下载链接要放得下「⤓ .cs」几个字，撑成胶囊 */
+.v-tool-wide {
+    width: auto;
+    min-width: 24px;
+    padding: 0 .55rem;
+    letter-spacing: .02em;
+}
+
+/* 提醒条里可能有多条，图标与文字顶部对齐更稳 */
+.v-note { align-items: flex-start; }
+
+.v-note-body {
+    display: flex;
+    flex-direction: column;
+    gap: .22rem;
+}
